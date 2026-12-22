@@ -1258,8 +1258,15 @@
             this.probeEnabled = appConfig.get('iosVoiceProbe') !== false;
             
             this._compStart = this._compStart.bind(this);
+            this._compUpdate = this._compUpdate.bind(this);
             this._compEnd = this._compEnd.bind(this);
+            this._onInput = this._onInput.bind(this);
             this._doubaoComplete = this._doubaoComplete.bind(this);
+            this.isComposing = false;
+            this.autoSendIdleMs = 600;
+            this.autoSendComposingIdleMs = 900;
+            this._inputTimer = null;
+            this._compEndTimer = null;
 
             this.init();
         }
@@ -1270,7 +1277,9 @@
                 this.element.addEventListener(DoubaoVoiceObserver.EVENT_COMPLETE, this._doubaoComplete);
             } else {
                 this.element.addEventListener('compositionstart', this._compStart);
+                this.element.addEventListener('compositionupdate', this._compUpdate);
                 this.element.addEventListener('compositionend', this._compEnd);
+                this.element.addEventListener('input', this._onInput);
             }
         }
 
@@ -1291,20 +1300,78 @@
             this._createDoubaoObserver();
         }
 
+        cancelPending() {
+            if (this._inputTimer) {
+                clearTimeout(this._inputTimer);
+                this._inputTimer = null;
+            }
+            if (this._compEndTimer) {
+                clearTimeout(this._compEndTimer);
+                this._compEndTimer = null;
+            }
+        }
+
+        _scheduleIdleSend(composing) {
+            if (this._inputTimer) {
+                clearTimeout(this._inputTimer);
+                this._inputTimer = null;
+            }
+            const current = this.element.value.trim();
+            if (current.length === 0) {
+                return;
+            }
+            // 组合输入中若是纯拼音字母串（未选词），不抢发；含中文/标点/空格则停顿后自动发
+            if (composing && /^[a-zA-Z']+$/.test(current)) {
+                return;
+            }
+            const delay = composing ? this.autoSendComposingIdleMs : this.autoSendIdleMs;
+            const reason = composing ? 'composing_idle' : 'input_idle';
+            this._inputTimer = setTimeout(() => {
+                this._inputTimer = null;
+                const text = this.element.value.trim();
+                if (text.length > 0) {
+                    this.isComposing = false;
+                    this.onTriggered(text, reason);
+                }
+            }, delay);
+        }
+
         _compStart() {
             // 保留内部组装状态（需要时可查）
             this.isComposing = true;
+            this.cancelPending();
+        }
+
+        _compUpdate() {
+            this.isComposing = true;
+            // 某些 Android 语音输入法（如 Chatterfly）全程在 composition 内更新文本且不触发 compositionend
+            this._scheduleIdleSend(true);
         }
 
         _compEnd() {
             this.isComposing = false;
+            this.cancelPending();
             // Android 触发：加 30ms 延迟保证输入框值已更新进入 textarea
-            setTimeout(() => {
+            this._compEndTimer = setTimeout(() => {
+                this._compEndTimer = null;
                 const text = this.element.value.trim();
                 if (text.length > 0) {
                     this.onTriggered(text, 'compositionend');
                 }
             }, 30);
+        }
+
+        _onInput(e) {
+            if (this._inputTimer) {
+                clearTimeout(this._inputTimer);
+                this._inputTimer = null;
+            }
+            // 删除操作不直接触发发送；若是语音修正（删字+重写），后续插入会重新计时
+            if (e && typeof e.inputType === 'string' && e.inputType.startsWith('delete')) {
+                return;
+            }
+            const composing = !!(this.isComposing || (e && e.isComposing));
+            this._scheduleIdleSend(composing);
         }
 
         _doubaoComplete(e) {
@@ -1315,12 +1382,15 @@
         }
 
         destroy() {
+            this.cancelPending();
             if (this.isIOS) {
                 this.element.removeEventListener(DoubaoVoiceObserver.EVENT_COMPLETE, this._doubaoComplete);
                 if (this.doubaoObserver) this.doubaoObserver.destroy();
             } else {
                 this.element.removeEventListener('compositionstart', this._compStart);
+                this.element.removeEventListener('compositionupdate', this._compUpdate);
                 this.element.removeEventListener('compositionend', this._compEnd);
+                this.element.removeEventListener('input', this._onInput);
             }
         }
     }
@@ -2707,6 +2777,10 @@
 
             this.btnClear.addEventListener('click', () => {
                 if (!this.wsClient.getConnected()) return;
+                if (this.unifiedVoiceObserver) {
+                    this.unifiedVoiceObserver.isComposing = false;
+                    this.unifiedVoiceObserver.cancelPending();
+                }
                 this.inputBox.value = '';
                 this.adjustHeight();
                 this.wsClient.send('preview', '');
@@ -2757,6 +2831,10 @@
             this.chatManager.addMessage(text);
         }
         sendCurrentMessage(text) {
+            if (this.unifiedVoiceObserver) {
+                this.unifiedVoiceObserver.isComposing = false;
+                this.unifiedVoiceObserver.cancelPending();
+            }
             if (!text) text = this.inputBox.value;
             this.sendExternalMessage(text);
             this.inputBox.value = '';

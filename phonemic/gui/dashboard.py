@@ -472,10 +472,12 @@ class Dashboard(QMainWindow):
         """根据当前模式同步菜单勾选状态。"""
         self.act_lan.setChecked(self._mode == TunnelMode.LAN)
         self.act_cf.setChecked(self._mode == TunnelMode.CLOUDFLARE)
-        # Cloudflare 模式下禁用 TOFU（公网无信任锚，强制扫码认证）
+        # Cloudflare 模式下禁用 TOFU 和自动认证（公网无信任锚，强制扫码认证）
         self.act_auth_tofu.setEnabled(self._mode == TunnelMode.LAN)
+        self.act_auth_auto.setEnabled(self._mode == TunnelMode.LAN)
         eff = effective_auth_method(self._auth_method, self._mode)
         self.act_auth_tofu.setChecked(eff == "tofu")
+        self.act_auth_auto.setChecked(eff == "auto")
         self.act_auth_url_fragment.setChecked(eff == "url_fragment")
 
     def _set_busy(self, busy: bool) -> None:
@@ -514,11 +516,11 @@ class Dashboard(QMainWindow):
             self._mode_switch_callback(target_mode)
 
     def _on_auth_method_clicked(self, auth_method: str) -> None:
-        """点击认证方式菜单项（"tofu" 手动审批 / "url_fragment" 扫码认证）。"""
+        """点击认证方式菜单项（"tofu" 手动审批 / "auto" 自动认证 / "url_fragment" 扫码认证）。"""
         if auth_method == self._auth_method:
             return
-        # Cloudflare 模式拒绝 TOFU，公网无信任锚
-        if auth_method == "tofu" and self._mode == TunnelMode.CLOUDFLARE:
+        # Cloudflare 模式拒绝 TOFU 和自动认证，公网无信任锚
+        if auth_method in ("tofu", "auto") and self._mode == TunnelMode.CLOUDFLARE:
             self._sync_menu_checks()
             return
         self._auth_method = auth_method
@@ -673,6 +675,12 @@ class Dashboard(QMainWindow):
         auth_group.addAction(self.act_auth_tofu)
         network_menu.addAction(self.act_auth_tofu)
 
+        self.act_auth_auto = QAction(self.i18n.tr("dashboard.auth_auto"), self)
+        self.act_auth_auto.setCheckable(True)
+        self.act_auth_auto.triggered.connect(lambda: self._on_auth_method_clicked("auto"))
+        auth_group.addAction(self.act_auth_auto)
+        network_menu.addAction(self.act_auth_auto)
+
         self.act_auth_url_fragment = QAction(self.i18n.tr("dashboard.auth_url_fragment"), self)
         self.act_auth_url_fragment.setCheckable(True)
         self.act_auth_url_fragment.triggered.connect(lambda: self._on_auth_method_clicked("url_fragment"))
@@ -809,7 +817,11 @@ class Dashboard(QMainWindow):
             text = '<span style="color:green;">●</span> ' + self.i18n.tr("dashboard.status_connected")
             # 加密永远开启，状态栏展示认证方式 + 协商算法
             eff_auth = effective_auth_method(self._auth_method, self._mode)
-            auth_display = self.i18n.tr("dashboard.status_auth_tofu" if eff_auth == "tofu" else "dashboard.status_auth_url_fragment")
+            auth_key = {
+                "tofu": "dashboard.status_auth_tofu",
+                "auto": "dashboard.status_auth_auto",
+            }.get(eff_auth, "dashboard.status_auth_url_fragment")
+            auth_display = self.i18n.tr(auth_key)
             text += ' <span style="color:#666;">| ' + auth_display
             if self._negotiated_algo and self._negotiated_algo != "none":
                 algo_display = self._algo_display_name(self._negotiated_algo)

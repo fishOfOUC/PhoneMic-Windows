@@ -799,22 +799,25 @@ async def _handle_auth(websocket, session) -> bool:
             return False
 
         client_ip = websocket.client.host if websocket.client else "unknown"
-        # 申请本身是一个实例：它带着自己的 id 进队列、出现在界面快照里，界面点
-        # 「允许」时按 id 指回来，于是"显示的那条"与"结算的那条"必然同源。
-        # APPROVAL_TIMEOUT 是这一条请求的自身的预算（同 IP 的旧请求此时已被取代）。
-        registry = _get_approval_registry()
-        req = registry.request(
-            session.pin, client_ip, websocket, timeout=APPROVAL_TIMEOUT)
-        decision = await _await_approval(req, websocket)
-        if not decision.approved:
-            # 拒因如实记录：用户拒绝 / 超时 / 被同 IP 的新连接取代 / 对端断开是
-            # 四种不同的故障，混成一个字符串就没法排查了。
-            logger.warning(
-                "TOFU approval %s: id=%s pin=%s ip=%s, closing 4032",
-                decision.reason, req.id, req.pin, client_ip,
-            )
-            await _close_quietly(websocket, 4032, decision.reason)
-            return False
+        if session.auto_approve:
+            logger.info("TOFU auto-approved: pin=%s ip=%s", session.pin, client_ip)
+        else:
+            # 申请本身是一个实例：它带着自己的 id 进队列、出现在界面快照里，界面点
+            # 「允许」时按 id 指回来，于是"显示的那条"与"结算的那条"必然同源。
+            # APPROVAL_TIMEOUT 是这一条请求的自身的预算（同 IP 的旧请求此时已被取代）。
+            registry = _get_approval_registry()
+            req = registry.request(
+                session.pin, client_ip, websocket, timeout=APPROVAL_TIMEOUT)
+            decision = await _await_approval(req, websocket)
+            if not decision.approved:
+                # 拒因如实记录：用户拒绝 / 超时 / 被同 IP 的新连接取代 / 对端断开是
+                # 四种不同的故障，混成一个字符串就没法排查了。
+                logger.warning(
+                    "TOFU approval %s: id=%s pin=%s ip=%s, closing 4032",
+                    decision.reason, req.id, req.pin, client_ip,
+                )
+                await _close_quietly(websocket, 4032, decision.reason)
+                return False
         # 审批通过：现在才做 ECDH + 创建 Provider
         session.complete_tofu_auth(algo, phone_pk)
         # 审批等待动辄数十秒，握手 deadline 早已过期——auth_proof 必须拿到
@@ -1110,7 +1113,14 @@ def _serve_mobile() -> Response:
         if debug:
             inject += '\n<script src="debug_log.js"></script>'
         html = html.replace(_DEV_MODE_MARK, inject)
-        return HTMLResponse(content=html)
+        return HTMLResponse(
+            content=html,
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
     except Exception as e:
         logger.error(f"Failed to load mobile.html: {e}")
         return HTMLResponse(
@@ -1260,7 +1270,14 @@ def _serve_test() -> Response:
     try:
         with open(html_path, "r", encoding="utf-8") as f:
             html = f.read()
-        return HTMLResponse(content=html)
+        return HTMLResponse(
+            content=html,
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
     except Exception as e:
         logger.error(f"Failed to load test.html: {e}")
         return Response(status_code=404)

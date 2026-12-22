@@ -132,6 +132,11 @@ class SecureSession:
         return self._tofu_first
 
     @property
+    def auto_approve(self) -> bool:
+        """是否启用自动认证（TOFU 首次连接直接放行，无需人工点击允许）。"""
+        return self._channel.auto_approve
+
+    @property
     def pin(self) -> Optional[str]:
         """TOFU 首次连接的识别码（审批用）。
 
@@ -330,8 +335,13 @@ class SecureChannel:
 
     @property
     def auth_method(self) -> str:
-        """当前认证方式："tofu"（手动审批）或 "url_fragment"（扫码认证）。"""
+        """当前认证方式："tofu"（手动审批）、"auto"（自动认证）或 "url_fragment"（扫码认证）。"""
         return self._auth_method
+
+    @property
+    def auto_approve(self) -> bool:
+        """是否为自动认证模式（仅 LAN 有效，TOFU 首次连接自动审批通过）。"""
+        return self._auth_method == "auto"
 
     @property
     def algorithm(self) -> str:
@@ -387,7 +397,7 @@ class SecureChannel:
         TOFU 模式：返回裸 URL（无 fragment）——门禁是审批机制，不需要 URL 级访问控制。
         URL fragment 模式：插入 /{secret_path}/ 前缀 + #k=<pubkey>&a=<algos>。
         """
-        if self._auth_method == "tofu":
+        if self._auth_method in ("tofu", "auto"):
             return url
         if not url.endswith("/"):
             url += "/"
