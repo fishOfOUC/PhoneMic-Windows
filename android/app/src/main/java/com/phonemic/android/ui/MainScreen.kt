@@ -116,6 +116,8 @@ fun MainScreen(viewModel: MainViewModel) {
     val mobileConfig by viewModel.mobileConfig.collectAsStateWithLifecycle()
     val transferState by viewModel.transferState.collectAsStateWithLifecycle()
     val devices by viewModel.devices.collectAsStateWithLifecycle()
+    val discoveredPcs by viewModel.discoveredPcs.collectAsStateWithLifecycle()
+    val scanningLan by viewModel.scanningLan.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val inputValue by viewModel.inputValue.collectAsStateWithLifecycle()
     val autoSend by viewModel.autoSend.collectAsStateWithLifecycle()
@@ -407,8 +409,12 @@ fun MainScreen(viewModel: MainViewModel) {
     if (showConnectSheet) {
         ConnectSheet(
             devices = devices,
+            discoveredPcs = discoveredPcs,
+            scanningLan = scanningLan,
             connectionState = connectionState,
             onDismiss = { showConnectSheet = false },
+            onRefreshLan = viewModel::scanLanPcs,
+            onSelectDiscoveredPc = viewModel::connectDiscoveredPc,
             onScanQr = { showQrScanner = true },
             onConnectRawUrl = { url -> viewModel.connectRawUrl(url) },
             onSelectDevice = { dev -> viewModel.connectDevice(dev) },

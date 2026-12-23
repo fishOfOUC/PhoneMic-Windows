@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>PhoneMic</AssemblyName>
+    <RootNamespace>PhoneMic.Desktop</RootNamespace>
+    <ApplicationIcon>..\..\phonemic\resources\favicon.ico</ApplicationIcon>
+    <Version>0.7.0</Version>
+    <Product>PhoneMic</Product>
+    <Company>PhoneMic Team</Company>
+    <Description>PhoneMic - 极速原生 Windows 手机语音输入与遥控桌面端</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TieredCompilation>true</TieredCompilation>
+    <TieredQuickJit>true</TieredQuickJit>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <StartupObject>PhoneMic.Desktop.Program</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!-- 将网页端静态资源嵌入单文件 exe，同时兼容手机浏览器和原生 Android App -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\phonemic\resources\mobile.html" LogicalName="WebRes.mobile.html" />
+    <EmbeddedResource Include="..\..\phonemic\resources\sodium.js" LogicalName="WebRes.sodium.js" />
+    <EmbeddedResource Include="..\..\phonemic\resources\crypto_providers.js" LogicalName="WebRes.crypto_providers.js" />
+    <EmbeddedResource Include="..\..\phonemic\resources\msgpack.min.js" LogicalName="WebRes.msgpack.min.js" />
+    <EmbeddedResource Include="..\..\phonemic\resources\favicon_small.ico" LogicalName="WebRes.favicon_small.ico" />
+    <EmbeddedResource Include="..\..\phonemic\resources\favicon.ico" LogicalName="WebRes.favicon.ico" />
+    <EmbeddedResource Include="..\..\phonemic\resources\locales\zh_CN.json" LogicalName="WebRes.locales.zh_CN.json" />
+    <EmbeddedResource Include="..\..\phonemic\resources\locales\en_US.json" LogicalName="WebRes.locales.en_US.json" />
+  </ItemGroup>
+
+</Project>

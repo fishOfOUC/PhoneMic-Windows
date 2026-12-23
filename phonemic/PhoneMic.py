@@ -30,7 +30,9 @@ from phonemic.gui.clipboard import copy_image
 from phonemic.gui.mouse import perform_mouse, set_stats_hook
 from phonemic.gui.mouse_debug import MouseDebugWindow
 from phonemic.gui.tray import SystemTray
+from phonemic.gui.theme import apply_app_theme
 from phonemic.server.api import start_server, stop_server, restart_server, set_secure_channel, get_secret_path, request_client_rescan, resolve_approval
+from phonemic.server.discovery import LanDiscoveryResponder
 from phonemic.tunnel.e2ee import SecureChannel
 from phonemic.tunnel.manager import TunnelManager, DEFAULT_MAX_ATTEMPTS
 from phonemic.tunnel.mode import TunnelMode, set_mode, get_mode, effective_auth_method
@@ -124,6 +126,9 @@ def main():
     sm = SettingsManager.instance()
     i18n = I18n.instance()
 
+    # 应用现代 Win11 Fluent Design 主题（自动适配深浅色与 DWM 标题栏）
+    apply_app_theme(app, sm.get("ui_theme", "system"))
+
     # 1. 确定网络选择模式
     mode_override = args.select_mode
     if mode_override:
@@ -186,12 +191,26 @@ def main():
 
     start_server(selected_ip, actual_port, bridge)
 
-    # 安全通道
+    # 安全通道（默认支持持久化本机身份密钥，重启 PC 后原生 App 自动无感重连）
     auth_method = sm.get("auth_method", "tofu")
     tunnel_mode = get_mode()
+    persist_key = bool(sm.get("persist_identity_key", True))
     # Cloudflare 公网可达，TOFU 首次连接无信任锚，强制 url_fragment
-    secure_channel = SecureChannel(auth_method=effective_auth_method(auth_method, tunnel_mode), mode=tunnel_mode.value)
+    secure_channel = SecureChannel(
+        auth_method=effective_auth_method(auth_method, tunnel_mode),
+        mode=tunnel_mode.value,
+        persist_identity=persist_key,
+    )
     set_secure_channel(secure_channel)
+
+    # 局域网 UDP 自动发现应答（端口 12001，仅返回主机名/IP/端口/认证方式/公钥短指纹）
+    lan_discovery = LanDiscoveryResponder(
+        lan_ip=selected_ip,
+        lan_port=actual_port,
+        get_auth_method=lambda: secure_channel.auth_method,
+        get_pub_fingerprint=lambda: secure_channel.get_public_key_b64()[:8],
+    )
+    lan_discovery.start()
 
     if not wait_for_server(selected_ip, actual_port, secure_channel.secret_path):
         QMessageBox.critical(None, i18n.tr("error.title"), i18n.tr("error.server_timeout", port=actual_port))
@@ -244,6 +263,7 @@ def main():
             wait_for_server(old_ip, actual_port, get_secret_path())
         else:
             dashboard.update_network(selected_ip, actual_port)
+            lan_discovery.update_endpoint(selected_ip, actual_port)
             if selected_mac:
                 sm.set("last_network_mac", selected_mac)
             QMessageBox.information(dashboard, i18n.tr("info.title"), i18n.tr("info.switch_network_success", ip=selected_ip))
@@ -288,8 +308,15 @@ def main():
         URL（随机路径/公钥）已变化，通知已连接的手机端重新扫码并断开旧连接，
         避免旧连接继续以旧加密状态通信、且自动重连陷入死循环。
         """
+        nonlocal secure_channel
         mode = dashboard.get_mode()
-        new_sc = SecureChannel(auth_method=effective_auth_method(auth_method, mode), mode=mode.value)
+        new_sc = SecureChannel(
+            auth_method=effective_auth_method(auth_method, mode),
+            mode=mode.value,
+            persist_identity=bool(sm.get("persist_identity_key", True)),
+            rotate_identity=True,
+        )
+        secure_channel = new_sc
         set_secure_channel(new_sc)
         dashboard.set_secure_channel(new_sc)
         request_client_rescan()
@@ -395,14 +422,18 @@ def main():
             # 同一状态只在翻转时上报一次，避免 60s 一轮刷屏。
             dashboard.set_tunnel_reachability(bool(payload))
         elif event_type == "tunnel_mode_changed":
+            nonlocal secure_channel
             mode = TunnelMode(payload)
             dashboard._mode = mode
             set_mode(mode)
-            # 模式变更后重建 SecureChannel（mode 影响认证方式和 secret_path 生成）
+            # 模式变更或「重启服务」后轮换新身份（重启服务是换新密钥/作废旧码的显式操作）
             new_sc = SecureChannel(
                 auth_method=effective_auth_method(sm.get("auth_method", "tofu"), mode),
                 mode=mode.value,
+                persist_identity=bool(sm.get("persist_identity_key", True)),
+                rotate_identity=True,
             )
+            secure_channel = new_sc
             set_secure_channel(new_sc)
             dashboard.set_secure_channel(new_sc)
             dashboard._apply_mode_ui()
@@ -422,6 +453,7 @@ def main():
     # 8. 退出清理
     def on_quit():
         logger.info("Shutting down...")
+        lan_discovery.stop()
         tunnel_mgr.stop()
         stop_server()
 

@@ -10,6 +10,8 @@ import com.phonemic.android.data.DeviceStore
 import com.phonemic.android.data.SavedDevice
 import com.phonemic.android.protocol.ConnectionState
 import com.phonemic.android.protocol.ConnectionTarget
+import com.phonemic.android.protocol.DiscoveredPc
+import com.phonemic.android.protocol.LanDiscovery
 import com.phonemic.android.protocol.MobileConfig
 import com.phonemic.android.protocol.PhoneMicClient
 import com.phonemic.android.protocol.TransferKind
@@ -72,6 +74,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _devices = MutableStateFlow(deviceStore.loadDevices())
     val devices: StateFlow<List<SavedDevice>> = _devices.asStateFlow()
 
+    private val _discoveredPcs = MutableStateFlow<List<DiscoveredPc>>(emptyList())
+    val discoveredPcs: StateFlow<List<DiscoveredPc>> = _discoveredPcs.asStateFlow()
+
+    private val _scanningLan = MutableStateFlow(false)
+    val scanningLan: StateFlow<Boolean> = _scanningLan.asStateFlow()
+
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
@@ -127,6 +135,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onForegroundChanged(foreground: Boolean) {
         client.onForegroundChanged(foreground)
+    }
+
+    fun scanLanPcs() {
+        if (_scanningLan.value) return
+        viewModelScope.launch {
+            _scanningLan.value = true
+            try {
+                _discoveredPcs.value = LanDiscovery.scan(timeoutMs = 900)
+            } finally {
+                _scanningLan.value = false
+            }
+        }
+    }
+
+    fun connectDiscoveredPc(pc: DiscoveredPc) {
+        // 如果之前通过扫码配对过这台电脑（公钥短指纹匹配）但路由器换了 IP，自动沿用原 secret_path 与公钥！
+        if (pc.pubFingerprint.isNotBlank()) {
+            val matched = _devices.value.firstOrNull { dev ->
+                val t = dev.toTarget()
+                val k = t?.fragmentPublicKeyB64 ?: dev.tofuPublicKeyB64
+                k != null && k.startsWith(pc.pubFingerprint)
+            }
+            if (matched != null) {
+                val oldTarget = matched.toTarget()
+                if (oldTarget != null && oldTarget.isUrlFragmentAuth) {
+                    val replacedUrl = oldTarget.rawUrl.replaceFirst(
+                        Regex("""^(https?://)[^/]+"""),
+                        "$1${pc.ip}:${pc.port}"
+                    )
+                    connectRawUrl(replacedUrl)
+                    return
+                }
+                val newTarget = ConnectionTarget.parse(pc.baseUrl)
+                if (newTarget != null) {
+                    _devices.value = deviceStore.upsertDevice(newTarget, matched.tofuPublicKeyB64)
+                    client.connect(newTarget)
+                    return
+                }
+            }
+        }
+        if (pc.authMethod == "url_fragment") {
+            emitToast("${pc.name} 当前为扫码认证模式，请扫描电脑二维码配对")
+            return
+        }
+        connectRawUrl(pc.baseUrl)
     }
 
     fun connectRawUrl(rawInput: String) {

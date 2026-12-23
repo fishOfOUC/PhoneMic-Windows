@@ -24,19 +24,20 @@ class HudWindow(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
-        # ----- 标签样式（不再内嵌 font-size，由 setFont 控制）-----
+        # ----- 标签样式（现代深色磨砂胶囊质感，带柔和天空蓝描边）-----
         self.label = QLabel(self)
         self.label.setAlignment(Qt.AlignCenter)
         self.label.setWordWrap(True)
-        self.label.setMaximumWidth(400)
-        self.label.setMinimumWidth(50)
+        self.label.setMaximumWidth(460)
+        self.label.setMinimumWidth(64)
         self.label.setStyleSheet("""
             QLabel {
-                color: white;
-                background-color: rgba(0, 0, 0, 180);
-                border-radius: 12px;
-                padding: 12px 16px;
-                font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+                color: #F8FAFC;
+                background-color: rgba(15, 23, 42, 232);
+                border: 1px solid rgba(56, 189, 248, 115);
+                border-radius: 16px;
+                padding: 12px 20px;
+                font-family: "Segoe UI Variable", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
             }
         """)
         self.label.setSizePolicy(
@@ -171,11 +172,11 @@ class HudWindow(QWidget):
         self.label.setText(text)
 
         # ----- 手动计算窗口尺寸（依赖当前 label 的字体和样式表）-----
-        left_right_padding = 32   # 16+16
-        top_bottom_padding = 24   # 12+12
+        left_right_padding = 42   # 20+20+border
+        top_bottom_padding = 26   # 12+12+border
 
         font_metrics = self.label.fontMetrics()
-        max_width = 400
+        max_width = 460
         rect = font_metrics.boundingRect(
             0, 0, max_width - left_right_padding, 0,
             Qt.TextWordWrap, text

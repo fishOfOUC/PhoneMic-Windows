@@ -14,13 +14,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,8 +31,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,13 +48,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.phonemic.android.data.SavedDevice
 import com.phonemic.android.protocol.ConnectionState
+import com.phonemic.android.protocol.DiscoveredPc
 import com.phonemic.android.ui.theme.Emerald500
 
 @Composable
 fun ConnectSheet(
     devices: List<SavedDevice>,
+    discoveredPcs: List<DiscoveredPc>,
+    scanningLan: Boolean,
     connectionState: ConnectionState,
     onDismiss: () -> Unit,
+    onRefreshLan: () -> Unit,
+    onSelectDiscoveredPc: (DiscoveredPc) -> Unit,
     onScanQr: () -> Unit,
     onConnectRawUrl: (String) -> Unit,
     onSelectDevice: (SavedDevice) -> Unit,
@@ -64,6 +72,11 @@ fun ConnectSheet(
 
     val connectedId = (connectionState as? ConnectionState.Connected)?.target?.id
 
+    // 打开面板时按需自动扫一次局域网电脑（冷启动零开销）
+    LaunchedEffect(Unit) {
+        onRefreshLan()
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -73,6 +86,7 @@ fun ConnectSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 20.dp)
@@ -125,7 +139,116 @@ fun ConnectSheet(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
+
+            // 局域网自动发现的电脑
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "局域网自动发现",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (scanningLan) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onRefreshLan,
+                    enabled = !scanningLan
+                ) {
+                    Text("刷新")
+                }
+            }
+
+            if (discoveredPcs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    discoveredPcs.forEach { pc ->
+                        val isCurrent = pc.authority.equals(connectedId, ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    onSelectDiscoveredPc(pc)
+                                    onDismiss()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Computer,
+                                        contentDescription = null,
+                                        tint = if (isCurrent) Emerald500 else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pc.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val modeText = when (pc.authMethod) {
+                                        "auto" -> "局域网自动认证"
+                                        "tofu" -> "局域网审批连接"
+                                        else -> "扫码认证"
+                                    }
+                                    Text(
+                                        text = "${pc.authority} · $modeText",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = if (isCurrent) "已连接" else "连接",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isCurrent) Emerald500 else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            } else if (!scanningLan) {
+                Text(
+                    text = "未发现开启局域网发现的电脑，可扫码或手动输入 IP",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+                Spacer(Modifier.height(12.dp))
+            }
 
             // 手动输入局域网 IP / URL
             Row(
@@ -178,9 +301,9 @@ fun ConnectSheet(
             }
 
             if (devices.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 Text(
                     text = "最近连接",
@@ -190,11 +313,8 @@ fun ConnectSheet(
 
                 Spacer(Modifier.height(10.dp))
 
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(devices, key = { it.id }) { device ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    devices.forEach { device ->
                         val isCurrent = device.id == connectedId
                         Surface(
                             shape = RoundedCornerShape(16.dp),

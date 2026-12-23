@@ -64,6 +64,7 @@ from phonemic.tunnel.crypto import KeyExchange
 from phonemic.tunnel.crypto.errors import CryptoError
 from phonemic.tunnel.frame import decode as decode_frame
 from phonemic.tunnel.frame import encode as encode_frame
+from phonemic.utils.paths import get_config_dir
 
 AUTH_TIMEOUT = 10  # 秒：**单次**握手等待的上限（auth / auth_proof 各自计时）
 APPROVAL_TIMEOUT = 30  # 秒：TOFU 审批等待时间
@@ -313,6 +314,41 @@ class SecureSession:
             return None
 
 
+def _from_b64(text: str) -> bytes:
+    pad = "=" * ((4 - len(text) % 4) % 4)
+    return base64.urlsafe_b64decode(text + pad)
+
+
+def load_or_create_identity(rotate: bool = False) -> Tuple[PrivateKey, str]:
+    """读取或生成持久化的 PC X25519 身份私钥与随机入口路径。
+
+    保存在用户配置目录 ``identity.json`` 中，使原生手机端在电脑重启后
+    可直接沿用已配对的信任锚无感重连；``rotate=True`` 时强制轮换新身份。
+    """
+    identity_file = get_config_dir() / "identity.json"
+    if not rotate and identity_file.exists():
+        try:
+            data = json.loads(identity_file.read_text(encoding="utf-8"))
+            sk_raw = _from_b64(data["private_key"])
+            sp = str(data.get("secret_path") or "")
+            if len(sk_raw) == 32 and sp:
+                return PrivateKey(sk_raw), sp
+        except Exception:
+            pass
+
+    priv = PrivateKey.generate()
+    sp = secrets.token_urlsafe(24)
+    try:
+        identity_file.parent.mkdir(parents=True, exist_ok=True)
+        identity_file.write_text(
+            json.dumps({"private_key": _to_b64(bytes(priv)), "secret_path": sp}, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+    return priv, sp
+
+
 class SecureChannel:
     """跨连接共享的长期配置与密钥材料。
 
@@ -321,15 +357,27 @@ class SecureChannel:
     状态与会话密钥由 new_session() 产出的 SecureSession 承载。
     """
 
-    def __init__(self, auth_method: str = "tofu", mode: str = "lan"):
+    def __init__(
+        self,
+        auth_method: str = "tofu",
+        mode: str = "lan",
+        persist_identity: bool = False,
+        rotate_identity: bool = False,
+    ):
         self._auth_method = auth_method
         self._mode = mode
-        self._key_exchange = KeyExchange(PrivateKey.generate(), OFFERED_ALGORITHMS)
+        if persist_identity:
+            priv, persisted_secret = load_or_create_identity(rotate=rotate_identity)
+        else:
+            priv = PrivateKey.generate()
+            persisted_secret = secrets.token_urlsafe(24)
+
+        self._key_exchange = KeyExchange(priv, OFFERED_ALGORITHMS)
         # 随机入口路径：url_fragment 模式为 32 位随机串（防扫描），TOFU 为空串（裸 URL）
         self._secret_path = ""
 
         if auth_method == "url_fragment":
-            self._secret_path = secrets.token_urlsafe(24)
+            self._secret_path = persisted_secret
 
     # ---- 属性 ----
 

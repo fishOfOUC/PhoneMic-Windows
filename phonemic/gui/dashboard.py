@@ -2,8 +2,8 @@ from typing import Callable, Optional
 import time
 
 import qrcode
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFontMetrics, QPixmap, QAction, QActionGroup, QPainter, QColor, QTextCursor, QTextOption
+from PySide6.QtCore import Qt, QTimer, QRectF
+from PySide6.QtGui import QFontMetrics, QPixmap, QAction, QActionGroup, QPainter, QPainterPath, QColor, QTextCursor, QTextOption
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTextBrowser, QFrame, QMessageBox, QLayout,
@@ -15,6 +15,7 @@ from phonemic.gui.commands_dialog import CommandsDialog
 from phonemic.gui.dictionary_dialog import DictionaryDialog
 from phonemic.gui.about_dialog import AboutDialog
 from phonemic.gui.help_window import HelpWindow
+from phonemic.gui.theme import apply_app_theme, apply_window_chrome, get_tokens, resolve_is_dark
 from phonemic.tunnel.mode import TunnelMode, get_mode, set_mode, effective_auth_method
 from phonemic.utils.debug import is_debug_mode
 from phonemic.utils.i18n import I18n
@@ -27,32 +28,39 @@ from phonemic.utils.settings_manager import SettingsManager
 APPROVAL_RISK_THRESHOLD = 3
 
 
-def make_qr_pixmap(data: str, size: int = 250) -> QPixmap:
-    """直接从 qrcode 矩阵生成 QPixmap，不依赖 PIL/Pillow。"""
-    qr = qrcode.QRCode(box_size=1, border=4)
+def make_qr_pixmap(data: str, size: int = 228) -> QPixmap:
+    """直接从 qrcode 矩阵生成现代高对比圆角模块 QPixmap，不依赖 PIL/Pillow。"""
+    qr = qrcode.QRCode(box_size=1, border=3)
     qr.add_data(data)
     qr.make(fit=True)
     matrix = qr.get_matrix()
 
     matrix_size = len(matrix)
-    scale = max(1, size // matrix_size)
-    actual_size = matrix_size * scale
+    # 2x 超采样绘制圆角二维码模块，缩放后边缘丝滑锐利
+    render_size = size * 2
+    cell = render_size / float(matrix_size)
 
-    pixmap = QPixmap(actual_size, actual_size)
-    pixmap.fill(Qt.white)
+    pixmap = QPixmap(render_size, render_size)
+    pixmap.fill(Qt.transparent)
 
     painter = QPainter(pixmap)
-    painter.setBrush(QColor(0, 0, 0))
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    # 白色圆角底板（深色主题下手机摄像头依然一扫即中）
+    bg_path = QPainterPath()
+    bg_path.addRoundedRect(QRectF(0, 0, render_size, render_size), 24.0, 24.0)
+    painter.fillPath(bg_path, QColor("#FFFFFF"))
+
+    painter.setBrush(QColor("#0F172A"))
     painter.setPen(Qt.NoPen)
+    radius = max(1.0, cell * 0.22)
     for y, row in enumerate(matrix):
         for x, is_dark in enumerate(row):
             if is_dark:
-                painter.drawRect(x * scale, y * scale, scale, scale)
+                rect = QRectF(x * cell, y * cell, cell + 0.35, cell + 0.35)
+                painter.drawRoundedRect(rect, radius, radius)
     painter.end()
 
-    if pixmap.width() != size or pixmap.height() != size:
-        pixmap = pixmap.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-    return pixmap
+    return pixmap.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
 
 class Dashboard(QMainWindow):
@@ -63,7 +71,7 @@ class Dashboard(QMainWindow):
         self.sm = SettingsManager.instance()
         self.tray = tray  # 保存托盘对象引用
         self.setWindowTitle(self.i18n.tr("dashboard.title"))
-        self.setFixedSize(400, 520)
+        self.setFixedSize(440, 620)
         self.setWindowFlags(self.windowFlags() & (~Qt.WindowMaximizeButtonHint) | Qt.WindowCloseButtonHint)
         self._mode: TunnelMode = get_mode()
         self._tunnel_url: Optional[str] = None
@@ -101,6 +109,7 @@ class Dashboard(QMainWindow):
         self._apply_mode_ui()
         # 上屏方式可能被偏好设置 / 托盘菜单改动，同步本菜单勾选状态
         self.sm.connect_changed("text_input_mode", self._on_input_mode_setting_changed)
+        self.sm.connect_changed("ui_theme", self._on_theme_setting_changed)
 
     def set_restart_network_callback(self, callback):
         """设置切换网络的回调函数"""
@@ -241,6 +250,7 @@ class Dashboard(QMainWindow):
         让位时两者都藏起来（含 CF 说明），恢复时按当前模式还原应有的那一条——
         与 _apply_mode_ui 的显隐规则保持一致，但不依赖它（它会在切换中提前返回）。
         """
+        self._url_pill.setVisible(visible)
         self.ip_label.setVisible(visible)
         if not visible:
             self.info_label.setVisible(False)
@@ -282,164 +292,236 @@ class Dashboard(QMainWindow):
             win.raise_()
             win.activateWindow()
 
+    def _on_theme_setting_changed(self, theme_mode) -> None:
+        is_dark = resolve_is_dark(str(theme_mode or "system"))
+        self._refresh_theme_button(is_dark)
+        apply_window_chrome(self, is_dark)
+        self.update_connection_status(self.connected)
+
+    def _toggle_theme(self) -> None:
+        cur_dark = resolve_is_dark(self.sm.get("ui_theme", "system"))
+        next_mode = "light" if cur_dark else "dark"
+        self.sm.set("ui_theme", next_mode)
+        qapp = QApplication.instance()
+        if qapp is not None:
+            apply_app_theme(qapp, next_mode)
+        self._refresh_theme_button(not cur_dark)
+        self.update_connection_status(self.connected)
+
+    def _refresh_theme_button(self, is_dark: bool) -> None:
+        btn = getattr(self, "_theme_btn", None)
+        if btn is not None:
+            btn.setText("浅色" if is_dark else "深色")
+            btn.setToolTip("切换深色 / 浅色外观主题")
+
+    def _copy_current_url(self) -> None:
+        url = self.ip_label.toPlainText().strip()
+        if not url:
+            return
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(url)
+        btn = getattr(self, "_copy_url_btn", None)
+        if btn is not None:
+            btn.setText("已复制 ✓")
+            QTimer.singleShot(1400, lambda: btn.setText("复制"))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        is_dark = resolve_is_dark(self.sm.get("ui_theme", "system"))
+        apply_window_chrome(self, is_dark)
+
     def _setup_ui(self, ip, port) -> None:
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
 
         layout = QVBoxLayout(central_widget)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(15)
+        layout.setContentsMargins(18, 12, 18, 14)
+        layout.setSpacing(12)
 
-        # ----- 二维码 -----
+        # ----- 顶部现代品牌栏 + 主题切换 -----
+        header_row = QHBoxLayout()
+        header_row.setSpacing(8)
+        brand_col = QVBoxLayout()
+        brand_col.setSpacing(1)
+        brand_title = QLabel("PhoneMic")
+        brand_title.setObjectName("brandTitle")
+        brand_sub = QLabel("手机语音输入与遥控终端")
+        brand_sub.setObjectName("brandSub")
+        brand_col.addWidget(brand_title)
+        brand_col.addWidget(brand_sub)
+        header_row.addLayout(brand_col)
+        header_row.addStretch()
+
+        self._theme_btn = QPushButton()
+        self._theme_btn.setProperty("variant", "pill")
+        self._theme_btn.setCursor(Qt.PointingHandCursor)
+        self._theme_btn.clicked.connect(self._toggle_theme)
+        self._refresh_theme_button(resolve_is_dark(self.sm.get("ui_theme", "system")))
+        header_row.addWidget(self._theme_btn)
+        layout.addLayout(header_row)
+
+        # ----- 连接状态胶囊 -----
+        status_pill = QFrame()
+        status_pill.setObjectName("statusPill")
+        status_layout = QHBoxLayout(status_pill)
+        status_layout.setContentsMargins(14, 8, 14, 8)
+        self.status_label = QLabel()
+        self.status_label.setAlignment(Qt.AlignCenter)
+        status_layout.addWidget(self.status_label)
+        layout.addWidget(status_pill)
+
+        # ----- 现代二维码连接卡片 -----
+        qr_card = QFrame()
+        qr_card.setObjectName("qrCard")
+        qr_card_layout = QVBoxLayout(qr_card)
+        qr_card_layout.setContentsMargins(18, 16, 18, 14)
+        qr_card_layout.setSpacing(12)
+
         qr_label = QLabel()
         qr_label.setAlignment(Qt.AlignCenter)
-
+        qr_label.setStyleSheet("QLabel { background: transparent; border: none; }")
         qr_url = f"http://{ip}:{port}"
-        pixmap = make_qr_pixmap(qr_url)
-        qr_label.setPixmap(pixmap)
-        layout.addWidget(qr_label)
+        qr_label.setPixmap(make_qr_pixmap(qr_url))
+        qr_card_layout.addWidget(qr_label)
 
-        # ----- 分隔线 -----
-        line = QFrame()
-        line.setFrameShape(QFrame.HLine)
-        line.setFrameShadow(QFrame.Sunken)
-        layout.addWidget(line)
+        # 地址栏胶囊：QTextBrowser（居中换行防裁切）+ 一键复制按钮
+        self._url_pill = QFrame()
+        self._url_pill.setObjectName("urlPill")
+        url_row = QHBoxLayout(self._url_pill)
+        url_row.setContentsMargins(10, 6, 8, 6)
+        url_row.setSpacing(6)
 
-        # 地址栏：QTextBrowser —— 只读、无边框、无滚动条、按字符换行。
-        # 长 URL 保证完整显示，且高度固定，不会像 wordWrap 的 QLabel 那样
-        # 被布局压扁裁掉、也不会撑开去挤别的地方。
         self.ip_label = QTextBrowser()
-        self.ip_label.setWordWrapMode(QTextOption.WrapAnywhere)   # 关键：不按词、按字符断
+        self.ip_label.setWordWrapMode(QTextOption.WrapAnywhere)
         self.ip_label.setFrameShape(QFrame.NoFrame)
         self.ip_label.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.ip_label.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.ip_label.setStyleSheet("QTextBrowser { background: transparent; border: none; }")
+        self.ip_label.setStyleSheet("QTextBrowser { background: transparent; border: none; font-size: 11px; }")
         self.ip_label.document().setDocumentMargin(0)
         fm = QFontMetrics(self.ip_label.font())
-        self.ip_label.setFixedHeight(fm.lineSpacing() * 3 + 4)     # 固定 3 行高，可调
-        self._set_ip_text(f"http://{ip}:{port}")
-        layout.addWidget(self.ip_label)
+        self.ip_label.setFixedHeight(max(54, fm.lineSpacing() * 3 + 12))
+        self._set_ip_text(qr_url)
+        url_row.addWidget(self.ip_label, 1)
 
-        # ----- TOFU 审批通知（主界面内嵌，非弹窗）-----
-        # 与地址栏/说明区**同位**：审批期间把 ip_label 与说明标签整块让给审批通知
-        # （见 _set_main_info_visible），既不把主界面撑高，也让注意力落在识别码上。
+        self._copy_url_btn = QPushButton("复制")
+        self._copy_url_btn.setProperty("variant", "ghost")
+        self._copy_url_btn.setCursor(Qt.PointingHandCursor)
+        self._copy_url_btn.setFixedWidth(56)
+        self._copy_url_btn.clicked.connect(self._copy_current_url)
+        url_row.addWidget(self._copy_url_btn)
+        qr_card_layout.addWidget(self._url_pill)
+
+        # ----- TOFU 审批通知（主界面卡片内嵌，与地址栏互斥）-----
         self._approval_frame = QFrame()
+        self._approval_frame.setObjectName("approvalCard")
         self._approval_frame.setFrameShape(QFrame.Box)
-        self._approval_frame.setStyleSheet(
-            "QFrame { border: 2px solid #4CAF50; border-radius: 6px; background: #f1f8e9; }")
         self._approval_frame.setVisible(False)
         approval_layout = QVBoxLayout(self._approval_frame)
-        approval_layout.setContentsMargins(4, 4, 4, 4)
-        approval_layout.setSpacing(3)
-        # 主界面尺寸固定（setFixedSize），审批面板要靠"最小尺寸"把高度钉住：
-        # 否则父布局空间不足时会静默压扁它，按钮/识别码被裁掉一半。
+        approval_layout.setContentsMargins(10, 8, 10, 8)
+        approval_layout.setSpacing(4)
         approval_layout.setSizeConstraint(QLayout.SetMinimumSize)
 
         self._approval_title = QLabel()
         self._approval_title.setAlignment(Qt.AlignCenter)
         self._approval_title.setStyleSheet(
-            "font-weight: bold; color: #2e7d32; font-size: 12px; border: none;")
+            "font-weight: 600; color: #10B981; font-size: 12px; border: none; background: transparent;")
         approval_layout.addWidget(self._approval_title)
 
-        # 识别码：审批场景下唯一需要用户"读出来核对"的信息。字号拉到 30pt（正文
-        # 的约 4 倍）+ 加粗 + 逐位空格分隔，隔着一段距离也能一眼念出。
-        # 面板总高受主界面固定高度约束——它要正好塞进地址栏+说明区让出的空间，
-        # 因此说明文字必须单行（见 locales 的 approval_detail 长度）。
         self._approval_pin_label = QLabel()
         self._approval_pin_label.setAlignment(Qt.AlignCenter)
         pin_font = self._approval_pin_label.font()
-        pin_font.setPointSize(30)
+        pin_font.setPointSize(28)
         pin_font.setBold(True)
         self._approval_pin_label.setFont(pin_font)
-        self._approval_pin_label.setStyleSheet("color: #1b5e20; border: none;")
+        self._approval_pin_label.setStyleSheet("color: #10B981; border: none; background: transparent;")
         approval_layout.addWidget(self._approval_pin_label)
 
         self._approval_info = QLabel()
         self._approval_info.setAlignment(Qt.AlignCenter)
-        # 刻意不换行：换行会让面板高度随可用宽度浮动（heightForWidth 不透过
-        # QFrame 传递），固定高度窗口下难以保证不被裁。文案长度由 locales 控制，
-        # 契约由 test_approval_panel_fits_fixed_window 的宽度断言守住。
-        self._approval_info.setStyleSheet("color: #33691e; font-size: 11px; border: none;")
+        self._approval_info.setStyleSheet("font-size: 11px; border: none; background: transparent;")
         approval_layout.addWidget(self._approval_info)
 
-        # 风险提示：并发请求过多时出现（默认隐藏）。用红色小字而不是弹框——弹框
-        # 会打扰根本没在用程序的人，而这里的信息只对"正在看界面的人"有意义。
-        # 同样不换行，宽度契约由上一条测试一并守住。
         self._approval_risk_label = QLabel()
         self._approval_risk_label.setAlignment(Qt.AlignCenter)
         self._approval_risk_label.setStyleSheet(
-            "color: #c62828; font-size: 10px; font-weight: bold; border: none;")
+            "color: #F43F5E; font-size: 10px; font-weight: bold; border: none; background: transparent;")
         self._approval_risk_label.setVisible(False)
         approval_layout.addWidget(self._approval_risk_label)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
         self._approval_accept_btn = QPushButton()
-        self._approval_accept_btn.setMinimumHeight(28)
+        self._approval_accept_btn.setMinimumHeight(30)
         self._approval_accept_btn.setStyleSheet(
-            "QPushButton { background: #4CAF50; color: white; border: none; "
-            "border-radius: 4px; font-size: 13px; font-weight: bold; }")
+            "QPushButton { background: #10B981; color: white; border: none; "
+            "border-radius: 8px; font-size: 13px; font-weight: 600; }"
+            "QPushButton:hover { background: #059669; }")
         self._approval_accept_btn.clicked.connect(lambda: self._resolve_approval(True))
         btn_row.addWidget(self._approval_accept_btn)
 
         self._approval_deny_btn = QPushButton()
-        self._approval_deny_btn.setMinimumHeight(28)
+        self._approval_deny_btn.setMinimumHeight(30)
         self._approval_deny_btn.setStyleSheet(
-            "QPushButton { background: #e53935; color: white; border: none; "
-            "border-radius: 4px; font-size: 13px; }")
+            "QPushButton { background: #E11D48; color: white; border: none; "
+            "border-radius: 8px; font-size: 13px; font-weight: 500; }"
+            "QPushButton:hover { background: #BE123C; }")
         self._approval_deny_btn.clicked.connect(lambda: self._resolve_approval(False))
         btn_row.addWidget(self._approval_deny_btn)
 
-        # 「全部拒绝」：只在并发过多时出现（见 APPROVAL_RISK_THRESHOLD）。
-        # 给按钮而不是自动清理——自动拒绝有安全风险（可能误伤用户自己的第二条
-        # 设备），让用户明确表达"这些我都不认"。
         self._approval_deny_all_btn = QPushButton()
-        self._approval_deny_all_btn.setMinimumHeight(28)
+        self._approval_deny_all_btn.setMinimumHeight(30)
         self._approval_deny_all_btn.setStyleSheet(
-            "QPushButton { background: #b71c1c; color: white; border: none; "
-            "border-radius: 4px; font-size: 12px; }")
+            "QPushButton { background: #9F1239; color: white; border: none; "
+            "border-radius: 8px; font-size: 12px; }")
         self._approval_deny_all_btn.setVisible(False)
         self._approval_deny_all_btn.clicked.connect(self._resolve_approval_all)
         btn_row.addWidget(self._approval_deny_all_btn)
         approval_layout.addLayout(btn_row)
 
-        layout.addWidget(self._approval_frame)
+        qr_card_layout.addWidget(self._approval_frame)
 
-        # 倒计时表：每秒重画一次标题里的剩余秒数。**纯观感**——它归零时界面什么都
-        # 不做（不撤面板、不发结算），撤下只能由服务端推来的空快照决定。这是"界面
-        # 是快照的纯函数"这条原则的边界：时钟可以有，权力不能有。
         self._approval_timer = QTimer(self)
         self._approval_timer.setInterval(1000)
         self._approval_timer.timeout.connect(self._tick_approval_countdown)
 
-        # ----- Cloudflare 说明（仅 Cloudflare 模式可见）-----
+        # ----- 提示文案（Cloudflare / 局域网）-----
         self.cf_info_label = QLabel(self.i18n.tr("dashboard.cf_info"))
+        self.cf_info_label.setObjectName("cfHint")
         self.cf_info_label.setAlignment(Qt.AlignCenter)
         self.cf_info_label.setWordWrap(True)
-        self.cf_info_label.setStyleSheet("color: blue; font-size: 10px;")
         self.cf_info_label.setVisible(False)
-        layout.addWidget(self.cf_info_label)
+        qr_card_layout.addWidget(self.cf_info_label)
 
         info_label = QLabel(self.i18n.tr("dashboard.info"))
+        info_label.setObjectName("infoHint")
         info_label.setAlignment(Qt.AlignCenter)
         info_label.setWordWrap(True)
-        info_label.setStyleSheet("color: blue; font-size: 10px;")
-        layout.addWidget(info_label)
+        qr_card_layout.addWidget(info_label)
 
-        line2 = QFrame()
-        line2.setFrameShape(QFrame.HLine)
-        line2.setFrameShadow(QFrame.Sunken)
-        layout.addWidget(line2)
+        layout.addWidget(qr_card)
 
-        self.status_label = QLabel()
-        self.status_label.setAlignment(Qt.AlignCenter)
-        self.update_connection_status(False)
-        layout.addWidget(self.status_label)
+        # ----- 底部现代快捷工具栏（1 键直达常用配置）-----
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(8)
+        for text, slot in (
+            ("偏好设置", self._open_settings),
+            ("语音命令", self._open_commands_dialog),
+            ("词典纠正", self._open_dictionary_dialog),
+            ("使用帮助", self.open_user_guide),
+        ):
+            btn = QPushButton(text)
+            btn.setProperty("variant", "pill")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(slot)
+            quick_row.addWidget(btn)
+        layout.addLayout(quick_row)
 
         layout.addStretch()
 
         self.qr_label = qr_label
         self.info_label = info_label
+        self.update_connection_status(False)
 
     def _apply_mode_ui(self) -> None:
         """根据当前模式更新菜单勾选状态和元素显隐。"""
@@ -813,8 +895,9 @@ class Dashboard(QMainWindow):
             self._negotiated_algo = algorithm
         elif not connected:
             self._negotiated_algo = None
+        t = get_tokens(resolve_is_dark(self.sm.get("ui_theme", "system")))
         if connected:
-            text = '<span style="color:green;">●</span> ' + self.i18n.tr("dashboard.status_connected")
+            text = f'<span style="color:{t["success"]};">●</span> <b>' + self.i18n.tr("dashboard.status_connected") + '</b>'
             # 加密永远开启，状态栏展示认证方式 + 协商算法
             eff_auth = effective_auth_method(self._auth_method, self._mode)
             auth_key = {
@@ -822,18 +905,18 @@ class Dashboard(QMainWindow):
                 "auto": "dashboard.status_auth_auto",
             }.get(eff_auth, "dashboard.status_auth_url_fragment")
             auth_display = self.i18n.tr(auth_key)
-            text += ' <span style="color:#666;">| ' + auth_display
+            text += f' <span style="color:{t["text_muted"]};">| ' + auth_display
             if self._negotiated_algo and self._negotiated_algo != "none":
                 algo_display = self._algo_display_name(self._negotiated_algo)
                 text += ' / ' + algo_display
             text += '</span>'
         else:
-            text = '<span style="color:red;">●</span> ' + self.i18n.tr("dashboard.status_disconnected")
+            text = f'<span style="color:{t["danger"]};">●</span> ' + self.i18n.tr("dashboard.status_disconnected")
 
         # 末段：隧道失效（保活探测连续失败）——只有 Cloudflare 模式才有保活，
         # 局域网模式不受 Ready 影响
         if self._mode == TunnelMode.CLOUDFLARE and not self._tunnel_reachable:
-            text += ' <span style="color:#c62828;">| ' + self.i18n.tr("dashboard.tunnel_lost") + '</span>'
+            text += f' <span style="color:{t["danger"]};">| ' + self.i18n.tr("dashboard.tunnel_lost") + '</span>'
         self.status_label.setText(text)
 
     def set_tunnel_reachability(self, reachable: bool) -> None:

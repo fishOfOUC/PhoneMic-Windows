@@ -20,6 +20,7 @@ from phonemic.utils.settings_manager import (
     TUNNEL_MAX_ATTEMPTS_MAX,
     TUNNEL_MAX_ATTEMPTS_DEFAULT,
 )
+from phonemic.gui.theme import apply_app_theme, apply_window_chrome, resolve_is_dark
 from phonemic.utils.i18n import I18n
 from phonemic.utils import i18n
 # 暂时导入 startup 桩（后续实现）
@@ -244,7 +245,23 @@ class SettingsDialog(QDialog):
             self.lang_combo.addItem(display, code)
         layout.addRow(self.i18n.tr("settings.language") + ":", self.lang_combo)
 
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem("跟随系统", "system")
+        self.theme_combo.addItem("浅色模式", "light")
+        self.theme_combo.addItem("深色模式", "dark")
+        layout.addRow("界面主题:", self.theme_combo)
+
+        self.persist_key_check = QCheckBox("记住本机配对密钥（重启后手机免重新扫码）")
+        self.persist_key_check.setToolTip(
+            "开启后，电脑重启时保留配对密钥与入口路径，Android 客户端打开即自动重连；点击「重启服务」可随时重置密钥"
+        )
+        layout.addRow(self.persist_key_check)
+
         return group
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        apply_window_chrome(self, resolve_is_dark(self.sm.get("ui_theme", "system")))
 
     def _load_settings(self):
         self.timeout_spin.setValue(self.sm.get("hud_timeout_sec", 5))
@@ -285,6 +302,10 @@ class SettingsDialog(QDialog):
         lang = self.sm.get("language", "zh_CN")
         self.set_combo_index(self.lang_combo, lang)
 
+        theme_mode = self.sm.get("ui_theme", "system")
+        self.set_combo_index(self.theme_combo, theme_mode)
+        self.persist_key_check.setChecked(bool(self.sm.get("persist_identity_key", True)))
+
     def _save_settings(self):
         self.sm.set("hud_timeout_sec", self.timeout_spin.value())
 
@@ -315,6 +336,17 @@ class SettingsDialog(QDialog):
         self.sm.set("auto_start_silent", silent_pref)
         # 网络选择策略
         self.sm.set("network_selection_mode", self.mode_combo.currentData())
+
+        new_theme = self.theme_combo.currentData() or "system"
+        if new_theme != self.sm.get("ui_theme", "system"):
+            self.sm.set("ui_theme", new_theme)
+            app = self.window().parent().window() if self.parent() else None
+            from PySide6.QtWidgets import QApplication
+            qapp = QApplication.instance()
+            if qapp is not None:
+                apply_app_theme(qapp, new_theme)
+
+        self.sm.set("persist_identity_key", self.persist_key_check.isChecked())
 
         old_lang = self.sm.get("language", "zh_CN")
         new_lang = self.lang_combo.currentData()

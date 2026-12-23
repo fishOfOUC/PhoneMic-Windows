@@ -141,6 +141,8 @@ class SettingsManager(QObject):
                 {"keys": "enter"},                # 确定
             ],
             "language": system_lang.detect_system_language(),
+            "ui_theme": "system",                 # 界面主题: "system"(跟随系统), "light"(浅色), "dark"(深色)
+            "persist_identity_key": True,         # 持久化本机身份密钥，电脑重启后原生 App 可自动无感重连
             "close_action": None,                # None, "quit", "tray"
             "network_selection_mode": "ask",      # "auto", "last", "ask"
             "last_network_mac": None,             # 上次使用的网卡MAC
@@ -173,6 +175,11 @@ class SettingsManager(QObject):
                 if "auto_start_silent" in loaded:
                     if not isinstance(loaded["auto_start_silent"], bool):
                         loaded["auto_start_silent"] = default["auto_start_silent"]
+                # 校验 ui_theme / persist_identity_key
+                if loaded.get("ui_theme") not in ("system", "light", "dark"):
+                    loaded["ui_theme"] = default["ui_theme"]
+                if not isinstance(loaded.get("persist_identity_key"), bool):
+                    loaded["persist_identity_key"] = default["persist_identity_key"]
                 # 迁移 e2ee_algorithm → auth_method（一次性迁移，迁移后删除旧键）
                 if "e2ee_algorithm" in loaded:
                     old_algo = loaded.pop("e2ee_algorithm")
