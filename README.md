@@ -4,9 +4,14 @@
 
 <a id="chinese"></a>
 
-# PhoneMic — 让手机成为电脑的语音输入终端
+# PhoneMic-Windows — 极速原生 Windows + Android 手机语音输入终端
 
 **中文** ｜ [English ↓](#english)
+
+> 本项目基于 [franj/PhoneMic](https://github.com/franj/PhoneMic)（Apache 2.0 许可证）进行深度原生化重构与扩展，完全保留原有 E2EE 端到端加密协议及手机网页端兼容，并新增：
+> - **极速原生 Windows 桌面端（`windows/`）**：基于 C# / .NET 10 原生 WPF（零浏览器内核、零第三方 NuGet），单文件 `PhoneMic.exe` 仅 ~1.2 MB，全新双栏现代 Fluent 界面（左侧导航 + 快捷分段开关 + 34px 单行地址条 + 系统托盘秒唤醒 + 原生悬浮 HUD）。
+> - **轻量化原生 Android 客户端（`android/`）**：基于 Kotlin + Jetpack Compose Material 3（纯 Kotlin NaCl 加密 + MessagePack，零 JNA/GMS），Release APK 约 2.3 MB，冷启动 ~150 ms，支持语音实时预览上屏、五大遥控面板（键盘/文件与图片/触控板/鼠标摇杆/设置）及系统分享直传。
+> - **局域网 UDP 自动发现与持久化身份密钥**：重启电脑后原生 Android 客户端可自动无感重连，无需反复扫码。
 
 ---
 
@@ -36,13 +41,36 @@
 3. 手机扫描主界面二维码，页面显示「已连接」即可开始说话。
 4. 输入框为空时点右下角的加号可展开控制面板，其余功能在手机页面上自行探索。
 
-## 从源码运行
+## 原生版快速构建
+
+### 1. Windows 极速原生桌面端（.NET 10 WPF）
+
+需要已安装 [.NET 10 SDK](https://dotnet.microsoft.com/)（Windows）：
+
+```powershell
+dotnet publish .\windows\PhoneMic.Desktop\PhoneMic.Desktop.csproj -c Release -r win-x64 --no-self-contained -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o .\dist
+```
+
+生成单文件 `dist\PhoneMic.exe`（约 1.2 MB），双击即用，配置与原版 `%LOCALAPPDATA%\PhoneMic\config\` 完全互通。
+
+### 2. Android 轻量化原生客户端（Kotlin Compose）
+
+需要 JDK 17 与 Android SDK（`platforms;android-35`）：
+
+```powershell
+cd android
+.\gradlew.bat assembleRelease
+```
+
+生成 `android\app\build\outputs\apk\release\app-release.apk`（约 2.3 MB）。
+
+## 从源码运行（原 Python 桌面端）
 
 需要 [uv](https://docs.astral.sh/uv/getting-started/installation/)：
 
 ```bash
-git clone https://github.com/franj/PhoneMic.git   # 镜像：https://gitee.com/franj/PhoneMic.git
-cd PhoneMic
+git clone https://github.com/fishOfOUC/PhoneMic-Windows.git
+cd PhoneMic-Windows
 uv venv --python 3.13.14
 uv sync --no-dev
 uvw run app
