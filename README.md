@@ -4,9 +4,27 @@
 
 # PhoneMic-Windows
 
-极速原生 **Windows (.NET 10 WPF)** + **Android (Kotlin Compose)** 手机语音输入与遥控终端。
+用 Android 手机给 Windows 电脑输入文字、传文件，或把手机当作触控板和遥控键盘。Windows 桌面端采用 .NET 10 WPF，Android 客户端采用 Kotlin 和 Jetpack Compose。
 
 > 本项目基于 [franj/PhoneMic](https://github.com/franj/PhoneMic)（Apache 2.0 许可证）进行原生重构与扩展，完全保留端到端加密（E2EE）通信协议并兼容手机浏览器网页端，原 Python/PySide6 实现已移除以保持仓库精简。
+
+---
+
+## 应用截图
+
+### Windows 桌面端
+
+| 连接总览 · 浅色模式 | 对话历史 · 深色模式 |
+| :---: | :---: |
+| [![设置连接方式、认证方式和文字上屏方式，查看配对二维码](docs/screenshots/windows-overview.png)](docs/screenshots/windows-overview.png) | [![搜索和复制最近收到的语音、图片与命令记录](docs/screenshots/windows-history.png)](docs/screenshots/windows-history.png) |
+
+### Android 客户端
+
+| 文件与图片 | 快捷键盘 | 鼠标摇杆 |
+| :---: | :---: | :---: |
+| [![发送文件到电脑或将图片复制到电脑剪贴板](docs/screenshots/android-files.png)](docs/screenshots/android-files.png) | [![使用组合键、方向键和翻页键遥控电脑](docs/screenshots/android-keyboard.png)](docs/screenshots/android-keyboard.png) | [![移动鼠标指针、拖拽和滚动页面](docs/screenshots/android-joystick.png)](docs/screenshots/android-joystick.png) |
+
+点击截图可查看原图。图中的地址、二维码和历史记录仅用于演示。配对时，请扫描自己电脑上「连接总览」里的二维码。
 
 ---
 
@@ -14,7 +32,7 @@
 
 - **极速原生 Windows 桌面端（`windows/`）**
   - 基于 C# / .NET 10 原生 WPF，**零浏览器内核、零第三方 NuGet 依赖**，单文件 `PhoneMic.exe` 仅 ~1.2 MB。
-  - 现代 Win11 深浅色双栏界面：左侧轻导航（连接总览 / 对话历史 / 语音命令 / 词典纠正 / 偏好设置）、常用开关一键直达、34px 超紧凑单行地址条、托盘常驻秒唤醒。
+  - 无标题栏双栏界面，支持深浅色主题和托盘常驻。拖动左上角的 PhoneMic 标志移动窗口，双击可最大化或还原。窗口按钮位于标志下方。
   - **对话历史防丢字**：自动保存最近 200 条手机发来的文本与文件记录，支持搜索、局部划选与一键复制；遇到管理员窗口权限拦截时自动将文字保留到剪贴板并给出系统通知。
 - **轻量化原生 Android 客户端（`android/`）**
   - 基于 Kotlin + Jetpack Compose Material 3，纯 Kotlin NaCl 密码学 + MessagePack（零 JNA / 零 GMS），Release APK 约 2.3 MB，冷启动 ~150 ms。
@@ -30,7 +48,7 @@
 PhoneMic-Windows/
 ├── windows/   # .NET 10 原生 Windows 桌面端源码
 ├── android/   # Kotlin + Jetpack Compose 原生 Android 客户端源码
-├── docs/      # 通信协议与端到端加密设计文档
+├── docs/      # 应用截图、通信协议与端到端加密设计文档
 ├── LICENSE    # Apache 2.0 许可证
 └── NOTICE.txt # 第三方组件与上游致谢声明
 ```
