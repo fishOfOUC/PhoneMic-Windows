@@ -8,6 +8,11 @@
         Background="{DynamicResource AppBgBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="Microsoft YaHei UI, Segoe UI Variable, Segoe UI">
+    <!-- 品牌区和顶部留白保留系统拖动、双击和贴靠行为，不再单独占用标题栏。 -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="48" ResizeBorderThickness="6"
+                      GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="164"/>
@@ -22,7 +27,7 @@
                 Padding="12,16,12,14">
             <DockPanel>
                 <!-- 顶部品牌区 -->
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,18">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,8">
                     <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}"
                             BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1">
                         <TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
@@ -34,6 +39,38 @@
                         <TextBlock Text="v0.7 极速原生" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
                     </StackPanel>
                 </StackPanel>
+
+                <UniformGrid DockPanel.Dock="Top" Rows="1" Margin="0,0,0,12"
+                             WindowChrome.IsHitTestVisibleInChrome="True">
+                    <UniformGrid.Resources>
+                        <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+                            <Setter Property="FontSize" Value="11"/>
+                            <Setter Property="Height" Value="28"/>
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="BorderThickness" Value="0"/>
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                            <Setter Property="AutomationProperties.Name" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
+                        </Style>
+                    </UniformGrid.Resources>
+                    <Button Content="&#xE921;" ToolTip="最小化" Click="OnMinimizeClick"/>
+                    <Button Click="OnMaximizeRestoreClick">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Setter Property="Content" Value="&#xE922;"/>
+                                <Setter Property="ToolTip" Value="最大化"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+                                        <Setter Property="Content" Value="&#xE923;"/>
+                                        <Setter Property="ToolTip" Value="还原"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Content="&#xE8BB;" ToolTip="关闭" Click="OnCloseClick"/>
+                </UniformGrid>
 
                 <!-- 底部主题切换与退出 -->
                 <StackPanel DockPanel.Dock="Bottom">
@@ -97,7 +134,7 @@
         </Border>
 
         <!-- ==================== 右侧内容区 ==================== -->
-        <Grid Grid.Column="1" Margin="18,16,18,16">
+        <Grid Grid.Column="1" Margin="18,16,18,16" WindowChrome.IsHitTestVisibleInChrome="True">
 
             <!-- ========== 页面 1：连接总览（宽屏双栏现代卡片） ========== -->
             <Grid x:Name="PageOverview" Visibility="Visible">

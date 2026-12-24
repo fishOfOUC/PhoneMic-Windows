@@ -34,7 +34,7 @@ public partial class MainWindow : Window
     private int _currentPort = 12000;
     private string? _tunnelUrl;
     private bool _isInitializing = true;
-    private bool _isForceQuitting;
+    private bool _isQuitting;
     private string? _activeApprovalId;
     private CancellationTokenSource? _cfCts;
 
@@ -54,6 +54,7 @@ public partial class MainWindow : Window
         // 首帧画完后再懒加载托盘、HUD、网卡枚举与 Kestrel 服务，确保点击 exe 瞬间弹出窗口！
         ContentRendered += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
+            if (_isQuitting) return;
             EnsureTray();
             _ = InitializeServicesAsync();
         });
@@ -766,8 +767,21 @@ public partial class MainWindow : Window
 
     // ==================== 生命周期与托盘 ====================
 
+    private void OnMinimizeClick(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+
+    private void OnMaximizeRestoreClick(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+            SystemCommands.RestoreWindow(this);
+        else
+            SystemCommands.MaximizeWindow(this);
+    }
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
     public void RestoreFromTray()
     {
+        if (_isQuitting) return;
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
@@ -778,7 +792,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        if (!_isForceQuitting && _store.Settings.CloseAction != "quit")
+        if (!_isQuitting && _store.Settings.CloseAction != "quit")
         {
             e.Cancel = true;
             Hide();
@@ -791,16 +805,24 @@ public partial class MainWindow : Window
 
     private void QuitApplication()
     {
-        _isForceQuitting = true;
+        if (_isQuitting) return;
+        _isQuitting = true;
+        Close();
+    }
+
+    protected override async void OnClosed(EventArgs e)
+    {
+        _isQuitting = true;
+        base.OnClosed(e);
         _cfCts?.Cancel();
         _cfTunnel.Dispose();
         _discovery?.Dispose();
         _tray?.Dispose();
         if (_server != null)
         {
-            try { _server.StopAsync().GetAwaiter().GetResult(); } catch { }
+            // 停服的异步回调需要 UI 线程，阻塞等待会一直占用单实例锁。
+            try { await _server.StopAsync(); } catch { }
         }
-        Close();
         System.Windows.Application.Current.Shutdown();
     }
 
