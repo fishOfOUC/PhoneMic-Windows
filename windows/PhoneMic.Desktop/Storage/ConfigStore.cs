@@ -65,6 +65,30 @@ public sealed class DictionaryEntry
     [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
 }
 
+public sealed class HistoryEntry
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    [JsonPropertyName("timestamp")] public DateTime Timestamp { get; set; } = DateTime.Now;
+    [JsonPropertyName("kind")] public string Kind { get; set; } = "text"; // text | command | file | photo
+    [JsonPropertyName("text")] public string Text { get; set; } = "";
+    [JsonPropertyName("note")] public string Note { get; set; } = "";
+    [JsonPropertyName("isError")] public bool IsError { get; set; } = false;
+
+    [JsonIgnore]
+    public string KindLabel => Kind switch
+    {
+        "command" => "命令",
+        "file" => "文件",
+        "photo" => "图片",
+        _ => "语音"
+    };
+
+    [JsonIgnore]
+    public string TimeLabel => Timestamp.Date == DateTime.Today
+        ? Timestamp.ToString("HH:mm:ss")
+        : Timestamp.ToString("MM-dd HH:mm");
+}
+
 public sealed class ConfigStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -80,6 +104,10 @@ public sealed class ConfigStore
     public AppSettings Settings { get; private set; } = new();
     public List<VoiceCommand> Commands { get; private set; } = [];
     public List<DictionaryEntry> Dictionary { get; private set; } = [];
+    public List<HistoryEntry> History { get; private set; } = [];
+
+    private const int MaxHistoryEntries = 200;
+    private readonly object _historyLock = new();
 
     public event Action<string, object?>? MobileConfigChanged;
 
@@ -102,6 +130,7 @@ public sealed class ConfigStore
         Settings = LoadSettings();
         Commands = LoadJsonList<VoiceCommand>("commands.json");
         Dictionary = LoadJsonList<DictionaryEntry>("dictionary.json");
+        History = LoadJsonList<HistoryEntry>("history.json");
     }
 
     private AppSettings LoadSettings()
@@ -188,6 +217,57 @@ public sealed class ConfigStore
     public void SaveDictionary()
     {
         SaveJsonList("dictionary.json", Dictionary);
+    }
+
+    public HistoryEntry AddHistory(string kind, string text, string note = "", bool isError = false)
+    {
+        var entry = new HistoryEntry
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Timestamp = DateTime.Now,
+            Kind = kind,
+            Text = text,
+            Note = note,
+            IsError = isError
+        };
+        List<HistoryEntry> snapshot;
+        lock (_historyLock)
+        {
+            History.Insert(0, entry);
+            if (History.Count > MaxHistoryEntries)
+                History.RemoveRange(MaxHistoryEntries, History.Count - MaxHistoryEntries);
+            snapshot = History.ToList();
+        }
+        SaveJsonList("history.json", snapshot);
+        return entry;
+    }
+
+    public void DeleteHistory(string id)
+    {
+        List<HistoryEntry> snapshot;
+        lock (_historyLock)
+        {
+            History.RemoveAll(h => h.Id == id);
+            snapshot = History.ToList();
+        }
+        SaveJsonList("history.json", snapshot);
+    }
+
+    public void ClearHistory()
+    {
+        lock (_historyLock)
+        {
+            History.Clear();
+        }
+        SaveJsonList("history.json", new List<HistoryEntry>());
+    }
+
+    public List<HistoryEntry> GetHistorySnapshot()
+    {
+        lock (_historyLock)
+        {
+            return History.ToList();
+        }
     }
 
     public Dictionary<string, object?> BuildMobileConfigSnapshot(int maxFrameSize)

@@ -14,6 +14,7 @@ public sealed class TrayController : IDisposable
 
     public TrayController(
         Action onShowMain,
+        Action onShowHistory,
         Action<string> onChangeInputMode,
         Action onQuit)
     {
@@ -29,6 +30,10 @@ public sealed class TrayController : IDisposable
         var showItem = new ToolStripMenuItem("打开主界面");
         showItem.Click += (_, _) => onShowMain();
         menu.Items.Add(showItem);
+
+        var historyItem = new ToolStripMenuItem("查看对话历史");
+        historyItem.Click += (_, _) => onShowHistory();
+        menu.Items.Add(historyItem);
 
         var inputMenu = new ToolStripMenuItem("上屏方式");
         _modePaste = new ToolStripMenuItem("剪贴板粘贴") { CheckOnClick = false };

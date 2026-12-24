@@ -64,6 +64,13 @@
                             <TextBlock Text="连接总览" VerticalAlignment="Center"/>
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavHistory" Style="{StaticResource NavButtonStyle}"
+                                 Checked="OnNavChanged" Tag="history" Margin="0,0,0,4">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE81C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <TextBlock Text="对话历史" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="NavCommands" Style="{StaticResource NavButtonStyle}"
                                  Checked="OnNavChanged" Tag="commands" Margin="0,0,0,4">
                         <StackPanel Orientation="Horizontal">
@@ -233,14 +240,23 @@
                             BorderBrush="{DynamicResource BorderBrushSubtle}"
                             BorderThickness="1" CornerRadius="14" Padding="16,12">
                         <DockPanel>
-                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                                <TextBlock Text="最近接收动态" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                <Button x:Name="OpenDownloadsBtn" DockPanel.Dock="Right" Content="打开接收目录"
-                                        Click="OnOpenDownloadsClick" Padding="8,2" FontSize="11"
-                                        Style="{StaticResource PillButtonStyle}" BorderThickness="0" Background="Transparent"
-                                        Foreground="{DynamicResource AccentBrush}"/>
-                            </DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="最近接收动态" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Content="查看历史" Click="OnJumpToHistoryClick" Padding="8,2" FontSize="11"
+                                            Style="{StaticResource PillButtonStyle}" BorderThickness="0" Background="Transparent"
+                                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,4,0"/>
+                                    <Button x:Name="OpenDownloadsBtn" Content="接收目录"
+                                            Click="OnOpenDownloadsClick" Padding="8,2" FontSize="11"
+                                            Style="{StaticResource PillButtonStyle}" BorderThickness="0" Background="Transparent"
+                                            Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                            </Grid>
                             <TextBlock x:Name="ActivityText" Text="尚无接收记录 — 打开手机 App 或扫码即可实时语音上屏、传文件或控制鼠标。"
                                        FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}"
                                        TextWrapping="Wrap" MaxHeight="56" TextTrimming="CharacterEllipsis"/>
@@ -309,6 +325,141 @@
                     </StackPanel>
                 </Border>
             </Grid>
+
+            <!-- ========== 页面 1.5：对话历史 ========== -->
+            <DockPanel x:Name="PageHistory" Visibility="Collapsed">
+                <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="对话历史" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/>
+                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="8" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="HistoryCountText" Text="0 条" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentBrush}"/>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="自动保留最近 200 条手机输入记录，未能正常上屏时可随时一键复制" FontSize="12"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Grid Width="170" Margin="0,0,8,0">
+                            <TextBox x:Name="HistorySearchBox" Height="32" Style="{StaticResource ModernTextBoxStyle}"
+                                     TextChanged="OnHistorySearchChanged" ToolTip="按关键词搜索历史记录"/>
+                            <TextBlock x:Name="HistorySearchHint" Text="搜索历史记录..." IsHitTestVisible="False"
+                                       FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center" Margin="11,0,0,0"/>
+                        </Grid>
+                        <Button Content="清空" Click="OnClearHistoryClick" Height="32" Padding="12,0"
+                                Style="{StaticResource PillButtonStyle}"/>
+                    </StackPanel>
+                </Grid>
+
+                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}"
+                        BorderThickness="1" CornerRadius="14" Padding="10">
+                    <Grid>
+                        <ScrollViewer x:Name="HistoryScrollViewer" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="HistoryList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="12,10" Margin="0,0,0,8" CornerRadius="10"
+                                                Background="{DynamicResource InputBgBrush}"
+                                                BorderThickness="1">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSubtle}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                        <Border CornerRadius="6" Padding="7,1.5" Margin="0,0,8,0">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                                            <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding KindLabel}" FontSize="10.5" FontWeight="SemiBold">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding TimeLabel}" FontSize="11"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <TextBlock Text="{Binding Note}" FontSize="11" VerticalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                                                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                    <TextBox Text="{Binding Text, Mode=OneWay}"
+                                                             IsReadOnly="True"
+                                                             BorderThickness="0"
+                                                             Background="Transparent"
+                                                             Foreground="{DynamicResource TextPrimaryBrush}"
+                                                             FontSize="13"
+                                                             TextWrapping="Wrap"
+                                                             Padding="0"
+                                                             SelectionBrush="{DynamicResource AccentBrush}"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Content="复制" Tag="{Binding Text}" Click="OnCopyHistoryItemClick"
+                                                            Style="{StaticResource PrimaryButtonStyle}" Height="28" MinWidth="54" Padding="10,0" FontSize="11.5" Margin="0,0,6,0"/>
+                                                    <Button Content="✕" Tag="{Binding Id}" Click="OnDeleteHistoryItemClick"
+                                                            ToolTip="删除此条记录"
+                                                            Style="{StaticResource PillButtonStyle}" Height="28" Width="28" Padding="0" FontSize="11"
+                                                            Background="Transparent" BorderBrush="Transparent" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <StackPanel x:Name="HistoryEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                            <TextBlock Text="&#xE81C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="30" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                            <TextBlock x:Name="HistoryEmptyText" Text="暂无对话历史记录"
+                                       FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                            <TextBlock Text="手机发来的语音文字、命令和文件都会自动记录在这里"
+                                       FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </DockPanel>
 
             <!-- ========== 页面 2：语音命令 ========== -->
             <DockPanel x:Name="PageCommands" Visibility="Collapsed">
@@ -495,28 +646,6 @@
                             <CheckBox x:Name="AutoStartCheck" Content="开机自动启动 PhoneMic" Click="OnAutoStartChanged" Margin="0,4,0,6"/>
                             <CheckBox x:Name="AutoStartSilentCheck" Content="开机自启时静默隐藏至系统托盘" Click="OnAutoStartChanged" Margin="20,0,0,6"/>
                             <CheckBox x:Name="PersistKeyCheck" Content="持久化本机身份密钥（重启电脑后手机 App 自动无感重连）" Click="OnPersistKeyChanged" Margin="0,4,0,0"/>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- 悬浮预览窗 HUD -->
-                    <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderBrushSubtle}"
-                            BorderThickness="1" CornerRadius="14" Padding="16,14" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock Text="语音悬浮预览（HUD）" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,12"/>
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="预览自动隐藏时长（秒）" VerticalAlignment="Center" FontSize="13"/>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Slider x:Name="HudTimeoutSlider" Width="130" Minimum="1" Maximum="20" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnHudSettingChanged"/>
-                                    <TextBlock x:Name="HudTimeoutVal" Width="32" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/>
-                                </StackPanel>
-                            </DockPanel>
-                            <DockPanel>
-                                <TextBlock Text="预览字体大小（pt）" VerticalAlignment="Center" FontSize="13"/>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Slider x:Name="HudFontSlider" Width="130" Minimum="11" Maximum="26" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnHudSettingChanged"/>
-                                    <TextBlock x:Name="HudFontVal" Width="32" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/>
-                                </StackPanel>
-                            </DockPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>

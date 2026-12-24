@@ -24,7 +24,6 @@ public partial class MainWindow : Window
 {
     private readonly ConfigStore _store = new();
     private readonly InputExecutor _input;
-    private HudWindow? _hud;
     private TrayController? _tray;
     private readonly CloudflareTunnelRunner _cfTunnel = new();
 
@@ -70,12 +69,11 @@ public partial class MainWindow : Window
         if (_tray != null) return;
         _tray = new TrayController(
             onShowMain: () => Dispatcher.BeginInvoke(RestoreFromTray),
+            onShowHistory: () => Dispatcher.BeginInvoke(() => { RestoreFromTray(); NavHistory.IsChecked = true; }),
             onChangeInputMode: mode => Dispatcher.BeginInvoke(() => SetInputMode(mode)),
             onQuit: () => Dispatcher.BeginInvoke(QuitApplication));
         _tray.UpdateInputMode(_store.Settings.TextInputMode);
     }
-
-    private HudWindow EnsureHud() => _hud ??= new HudWindow();
 
     private void PopulateInitialControls()
     {
@@ -92,16 +90,13 @@ public partial class MainWindow : Window
         AutoStartCheck.IsChecked = ConfigStore.IsAutoStartEnabled();
         AutoStartSilentCheck.IsChecked = s.AutoStartSilent;
         PersistKeyCheck.IsChecked = s.PersistIdentityKey;
-        HudTimeoutSlider.Value = s.HudTimeoutSec;
-        HudTimeoutVal.Text = $"{s.HudTimeoutSec}s";
-        HudFontSlider.Value = s.HudFontSize;
-        HudFontVal.Text = $"{s.HudFontSize}";
 
         // 输入框提示占位
         CmdNameBox.Text = "";
         CmdPatternBox.Text = "";
         CmdParamsBox.Text = "";
         RefreshCommandAndDictLists();
+        RefreshHistoryList();
     }
 
     private async Task InitializeServicesAsync()
@@ -198,30 +193,65 @@ public partial class MainWindow : Window
 
         srv.PreviewReceived += text =>
         {
-            if (_input.HandlePreview(text)) return;
-            Dispatcher.BeginInvoke(() =>
-                EnsureHud().ShowPreview(text, _store.Settings.HudTimeoutSec, _store.Settings.HudFontSize));
+            _input.HandlePreview(text);
         };
 
         srv.SendReceived += text =>
         {
-            var (corrected, _) = _store.ApplyDictionary(text);
-            bool handled = _store.TryExecuteCommand(
-                corrected,
-                beforeExecute: _input.DiscardPreview,
-                sendKeys: InputExecutor.SendKeys,
-                insertText: _input.InsertText);
+            var (corrected, changed) = _store.ApplyDictionary(text);
+            bool handled = false;
+            bool isError = false;
+            string note;
+            string? warnMsg = null;
 
-            if (!handled)
-                _input.InsertText(corrected);
+            try
+            {
+                handled = _store.TryExecuteCommand(
+                    corrected,
+                    beforeExecute: _input.DiscardPreview,
+                    sendKeys: InputExecutor.SendKeys,
+                    insertText: t => _input.InsertText(t));
+
+                if (handled)
+                {
+                    note = "触发语音命令";
+                }
+                else
+                {
+                    var res = _input.InsertText(corrected);
+                    isError = !res.Success;
+                    note = res.Note;
+                    if (changed && res.Success) note += " · 已词典纠正";
+                    if (!res.Success)
+                        warnMsg = res.ErrorReason ?? res.Note;
+                }
+            }
+            catch (Exception ex)
+            {
+                isError = true;
+                note = $"上屏异常 ({ex.Message})";
+                warnMsg = $"上屏异常，已存入对话历史 ({ex.Message})";
+            }
+
+            if (!string.IsNullOrWhiteSpace(corrected))
+            {
+                _store.AddHistory(handled ? "command" : "text", corrected, note, isError);
+            }
 
             Dispatcher.BeginInvoke(() =>
             {
-                _hud?.ShowPreview("", 1, 14);
+                if (isError && !string.IsNullOrEmpty(warnMsg))
+                {
+                    _tray?.ShowBalloon("PhoneMic 未能自动上屏", warnMsg);
+                }
+
                 var stamp = DateTime.Now.ToString("HH:mm:ss");
-                ActivityText.Text = handled
-                    ? $"[{stamp}] 触发语音命令：{corrected}"
-                    : $"[{stamp}] 语音上屏：{corrected}";
+                ActivityText.Text = isError
+                    ? $"[{stamp}] ⚠ {note}：{corrected}"
+                    : handled
+                        ? $"[{stamp}] 触发语音命令：{corrected}"
+                        : $"[{stamp}] 语音上屏：{corrected}";
+                RefreshHistoryList();
             });
         };
 
@@ -230,17 +260,20 @@ public partial class MainWindow : Window
 
         srv.FileSaved += (path, name, size) =>
         {
+            _store.AddHistory("file", path, $"文件已保存 · {FormatBytes(size)}");
             Dispatcher.BeginInvoke(() =>
             {
                 var stamp = DateTime.Now.ToString("HH:mm:ss");
                 ActivityText.Text = $"[{stamp}] 已保存文件：{name} ({FormatBytes(size)})";
                 _tray?.ShowBalloon("PhoneMic 已收到文件", $"{name} 已保存到下载目录");
+                RefreshHistoryList();
             });
         };
 
         srv.PhotoReceived += (bytes, name, size) =>
         {
             bool ok = _input.CopyImageToClipboard(bytes);
+            _store.AddHistory("photo", name, ok ? $"图片已复制 · {FormatBytes(size)}" : "图片复制失败", !ok);
             Dispatcher.BeginInvoke(() =>
             {
                 var stamp = DateTime.Now.ToString("HH:mm:ss");
@@ -248,6 +281,7 @@ public partial class MainWindow : Window
                     ? $"[{stamp}] 图片已复制到剪贴板：{name} ({FormatBytes(size)})"
                     : $"[{stamp}] 图片复制失败：{name}";
                 if (ok) _tray?.ShowBalloon("PhoneMic 图片已就绪", $"{name} 已写入剪贴板，按 Ctrl+V 粘贴");
+                RefreshHistoryList();
             });
         };
 
@@ -336,9 +370,77 @@ public partial class MainWindow : Window
         if (PageOverview == null) return;
         var tag = (sender as RadioButton)?.Tag as string ?? "overview";
         PageOverview.Visibility = tag == "overview" ? Visibility.Visible : Visibility.Collapsed;
+        PageHistory.Visibility = tag == "history" ? Visibility.Visible : Visibility.Collapsed;
         PageCommands.Visibility = tag == "commands" ? Visibility.Visible : Visibility.Collapsed;
         PageDictionary.Visibility = tag == "dictionary" ? Visibility.Visible : Visibility.Collapsed;
         PageSettings.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "history") RefreshHistoryList();
+    }
+
+    private void OnJumpToHistoryClick(object sender, RoutedEventArgs e)
+    {
+        NavHistory.IsChecked = true;
+    }
+
+    // ==================== 对话历史 ====================
+
+    private void RefreshHistoryList()
+    {
+        if (HistoryList == null) return;
+        var all = _store.GetHistorySnapshot();
+        var query = HistorySearchBox?.Text?.Trim() ?? "";
+        var filtered = string.IsNullOrEmpty(query)
+            ? all
+            : all.Where(h =>
+                h.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                h.Note.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        HistoryList.ItemsSource = filtered;
+        HistoryCountText.Text = string.IsNullOrEmpty(query)
+            ? $"{all.Count} 条"
+            : $"{filtered.Count} / {all.Count} 条";
+
+        bool isEmpty = filtered.Count == 0;
+        HistoryEmptyPanel.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        HistoryScrollViewer.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
+        HistoryEmptyText.Text = string.IsNullOrEmpty(query) ? "暂无对话历史记录" : "未找到匹配的历史记录";
+    }
+
+    private void OnHistorySearchChanged(object sender, TextChangedEventArgs e)
+    {
+        if (HistorySearchHint != null)
+            HistorySearchHint.Visibility = string.IsNullOrEmpty(HistorySearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        RefreshHistoryList();
+    }
+
+    private void OnCopyHistoryItemClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string text || string.IsNullOrEmpty(text)) return;
+        try { Clipboard.SetText(text); } catch { return; }
+
+        btn.Content = "已复制";
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        timer.Tick += (_, _) => { timer.Stop(); btn.Content = "复制"; };
+        timer.Start();
+    }
+
+    private void OnDeleteHistoryItemClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string id)
+        {
+            _store.DeleteHistory(id);
+            RefreshHistoryList();
+        }
+    }
+
+    private void OnClearHistoryClick(object sender, RoutedEventArgs e)
+    {
+        if (_store.GetHistorySnapshot().Count == 0) return;
+        var confirm = MessageBox.Show(this, "确定要清空全部对话历史记录吗？", "清空对话历史",
+            MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+        _store.ClearHistory();
+        RefreshHistoryList();
     }
 
     private void OnToggleThemeClick(object sender, RoutedEventArgs e)
@@ -662,18 +764,6 @@ public partial class MainWindow : Window
         _store.SaveSettings();
     }
 
-    private void OnHudSettingChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_isInitializing || HudTimeoutVal == null || HudFontVal == null) return;
-        int sec = (int)Math.Round(HudTimeoutSlider.Value);
-        int font = (int)Math.Round(HudFontSlider.Value);
-        HudTimeoutVal.Text = $"{sec}s";
-        HudFontVal.Text = $"{font}";
-        _store.Settings.HudTimeoutSec = sec;
-        _store.Settings.HudFontSize = font;
-        _store.SaveSettings();
-    }
-
     // ==================== 生命周期与托盘 ====================
 
     public void RestoreFromTray()
@@ -706,7 +796,6 @@ public partial class MainWindow : Window
         _cfTunnel.Dispose();
         _discovery?.Dispose();
         _tray?.Dispose();
-        _hud?.Close();
         if (_server != null)
         {
             try { _server.StopAsync().GetAwaiter().GetResult(); } catch { }

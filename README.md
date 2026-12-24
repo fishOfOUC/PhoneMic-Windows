@@ -1,59 +1,55 @@
 <div align="left">
-  <img src="LOGO.png" alt="PhoneMic Logo" width="200"/>
+  <img src="LOGO.png" alt="PhoneMic Logo" width="180"/>
 </div>
 
-<a id="chinese"></a>
+# PhoneMic-Windows
 
-# PhoneMic-Windows — 极速原生 Windows + Android 手机语音输入终端
+极速原生 **Windows (.NET 10 WPF)** + **Android (Kotlin Compose)** 手机语音输入与遥控终端。
 
-**中文** ｜ [English ↓](#english)
-
-> 本项目基于 [franj/PhoneMic](https://github.com/franj/PhoneMic)（Apache 2.0 许可证）进行深度原生化重构与扩展，完全保留原有 E2EE 端到端加密协议及手机网页端兼容，并新增：
-> - **极速原生 Windows 桌面端（`windows/`）**：基于 C# / .NET 10 原生 WPF（零浏览器内核、零第三方 NuGet），单文件 `PhoneMic.exe` 仅 ~1.2 MB，全新双栏现代 Fluent 界面（左侧导航 + 快捷分段开关 + 34px 单行地址条 + 系统托盘秒唤醒 + 原生悬浮 HUD）。
-> - **轻量化原生 Android 客户端（`android/`）**：基于 Kotlin + Jetpack Compose Material 3（纯 Kotlin NaCl 加密 + MessagePack，零 JNA/GMS），Release APK 约 2.3 MB，冷启动 ~150 ms，支持语音实时预览上屏、五大遥控面板（键盘/文件与图片/触控板/鼠标摇杆/设置）及系统分享直传。
-> - **局域网 UDP 自动发现与持久化身份密钥**：重启电脑后原生 Android 客户端可自动无感重连，无需反复扫码。
+> 本项目基于 [franj/PhoneMic](https://github.com/franj/PhoneMic)（Apache 2.0 许可证）进行原生重构与扩展，完全保留端到端加密（E2EE）通信协议并兼容手机浏览器网页端，原 Python/PySide6 实现已移除以保持仓库精简。
 
 ---
 
-## 这是什么
+## 核心特性
 
-电脑没有麦克风、或者自带麦克风不好用时，PhoneMic 让手机来顶上：手机扫码连上电脑，用手机上任意输入法（豆包、讯飞、搜狗等）语音输入，文字实时送到电脑当前光标处。不用装 App，手机浏览器直接打开。
+- **极速原生 Windows 桌面端（`windows/`）**
+  - 基于 C# / .NET 10 原生 WPF，**零浏览器内核、零第三方 NuGet 依赖**，单文件 `PhoneMic.exe` 仅 ~1.2 MB。
+  - 现代 Win11 深浅色双栏界面：左侧轻导航（连接总览 / 对话历史 / 语音命令 / 词典纠正 / 偏好设置）、常用开关一键直达、34px 超紧凑单行地址条、托盘常驻秒唤醒。
+  - **对话历史防丢字**：自动保存最近 200 条手机发来的文本与文件记录，支持搜索、局部划选与一键复制；遇到管理员窗口权限拦截时自动将文字保留到剪贴板并给出系统通知。
+- **轻量化原生 Android 客户端（`android/`）**
+  - 基于 Kotlin + Jetpack Compose Material 3，纯 Kotlin NaCl 密码学 + MessagePack（零 JNA / 零 GMS），Release APK 约 2.3 MB，冷启动 ~150 ms。
+  - 支持局域网 UDP 自动发现与持久化身份密钥无感重连、语音输入自动发送、五大遥控面板（快捷键 / 文件与图片 / 触控板 / 鼠标摇杆 / 双向设置）及 Android 系统分享直传。
+- **全程端到端加密（E2EE）**
+  - `X25519` + `XChaCha20-Poly1305` / `XSalsa20-Poly1305`，支持手动审批（TOFU）、局域网自动认证、扫码认证及 Cloudflare 隧道。协议详见 [docs/wire-protocol.md](docs/wire-protocol.md) 与 [docs/crypto-design.md](docs/crypto-design.md)。
 
-**说明书：** [简体中文](USER_GUIDE.md) ｜ [繁體中文（香港）](USER_GUIDE_zh_HK.md) ｜ [繁體中文（台灣）](USER_GUIDE_zh_TW.md) ｜ [English](USER_GUIDE_en_US.md)
+---
 
-## 功能一览
+## 目录结构
 
-- **扫码即用** — 手机相机扫一下，浏览器打开页面就能用（[连接手机](USER_GUIDE.md#22-连接手机)）
-- **实时预览** — 电脑悬浮窗同步显示你正在说的内容，不抢焦点（[悬浮窗](USER_GUIDE.md#23-悬浮窗)）
-- **自动上屏** — 语音识别结束自动送到光标处，也可切手动发送
-- **三种上屏方式** — 剪贴板 / 模拟键盘 / 模拟键盘（实时），终端、SSH、vim 里也能上屏（[上屏方式](USER_GUIDE.md#25-文字上屏方式)）
-- **语音命令** — 说「确定」就按回车，还能触发按键、输入文本、运行外部程序（[语音命令](USER_GUIDE.md#4-语音命令扩展功能)）
-- **词典纠正** — 维护一张「错 → 对」替换表，上屏前自动改（[词典纠正](USER_GUIDE.md#5-词典纠正扩展功能)）
-- **手机遥控电脑** — 触控板、鼠标摇杆、常用快捷键一键触发（[控制面板](USER_GUIDE.md#38-控制面板遥控电脑)）
-- **文件 / 图片传输** — 文件存到电脑下载目录，图片直接写入剪贴板
-- **端到端加密** — 密钥只在手机和电脑两端，0.6.1 起所有模式一律加密（[加密与认证](USER_GUIDE.md#27-加密与认证)）
-- **互联网访问** — Cloudflare 隧道模式，手机和电脑不在同一网络也能用（[隧道模式](USER_GUIDE.md#26-互联网访问cloudflare-隧道模式)）
+```text
+PhoneMic-Windows/
+├── windows/   # .NET 10 原生 Windows 桌面端源码
+├── android/   # Kotlin + Jetpack Compose 原生 Android 客户端源码
+├── docs/      # 通信协议与端到端加密设计文档
+├── LICENSE    # Apache 2.0 许可证
+└── NOTICE.txt # 第三方组件与上游致谢声明
+```
 
-## 快速开始
+---
 
-1. 从 [GitHub Releases](https://github.com/franj/PhoneMic/releases) 或 [Gitee Releases](https://gitee.com/franj/PhoneMic/releases) 下载安装包并安装。提供标准版（`PhoneMic_Setup_...exe`）和内嵌版（`PhoneMic_Setup_bundled_...exe`，自带 cloudflared）。
-2. 启动 PhoneMic；检测到多个 IP 时，选手机所在网络的那个。
-3. 手机扫描主界面二维码，页面显示「已连接」即可开始说话。
-4. 输入框为空时点右下角的加号可展开控制面板，其余功能在手机页面上自行探索。
+## 构建方式
 
-## 原生版快速构建
+### 1. Windows 桌面端（单文件 `.exe`）
 
-### 1. Windows 极速原生桌面端（.NET 10 WPF）
-
-需要已安装 [.NET 10 SDK](https://dotnet.microsoft.com/)（Windows）：
+需要 [.NET 10 SDK](https://dotnet.microsoft.com/)（Windows）：
 
 ```powershell
 dotnet publish .\windows\PhoneMic.Desktop\PhoneMic.Desktop.csproj -c Release -r win-x64 --no-self-contained -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o .\dist
 ```
 
-生成单文件 `dist\PhoneMic.exe`（约 1.2 MB），双击即用，配置与原版 `%LOCALAPPDATA%\PhoneMic\config\` 完全互通。
+构建完成后直接双击 `dist\PhoneMic.exe` 运行（配置文件存储在 `%LOCALAPPDATA%\PhoneMic\config\`）。
 
-### 2. Android 轻量化原生客户端（Kotlin Compose）
+### 2. Android 客户端（Release APK）
 
 需要 JDK 17 与 Android SDK（`platforms;android-35`）：
 
@@ -62,100 +58,10 @@ cd android
 .\gradlew.bat assembleRelease
 ```
 
-生成 `android\app\build\outputs\apk\release\app-release.apk`（约 2.3 MB）。
-
-## 从源码运行（原 Python 桌面端）
-
-需要 [uv](https://docs.astral.sh/uv/getting-started/installation/)：
-
-```bash
-git clone https://github.com/fishOfOUC/PhoneMic-Windows.git
-cd PhoneMic-Windows
-uv venv --python 3.13.14
-uv sync --no-dev
-uvw run app
-```
-
-`uvw` 是 uv 自带的窗口版（与 `uv.exe` 同目录），启动时不弹控制台窗口。
-
-- 桌面快捷方式（可选）：`powershell -ExecutionPolicy Bypass -File .\make_windows_lnk.ps1`
-- 调试模式（排查问题时用）：`uv run app --debug`，或设环境变量 `PHONEMIC_DEBUG=1`
-- 源码运行要用隧道模式，需自行安装 [cloudflared](https://github.com/cloudflare/cloudflared/releases)
-
-## 许可证
-
-本项目采用 **Apache 2.0** 许可证，详见 [LICENSE](LICENSE)。第三方依赖与许可声明见 [NOTICE.txt](NOTICE.txt)（英文版 [NOTICE_en.txt](NOTICE_en.txt)）；按 LGPL 要求，可替换 PySide6 的动态库并获取 Qt 完整源码。
-
-## 贡献与联系
-
-欢迎 Issue 和 Pull Request，代码请符合 PEP8 并尽量附带测试。
-
-- 项目主页：[GitHub](https://github.com/franj/PhoneMic) ｜ [Gitee](https://gitee.com/franj/PhoneMic)
-- 问题反馈：[GitHub Issues](https://github.com/franj/PhoneMic/issues) ｜ [Gitee Issues](https://gitee.com/franj/PhoneMic/issues)
-
-© 2026 PhoneMic 开发者
+输出文件：`android\app\build\outputs\apk\release\app-release.apk`。
 
 ---
 
-<a id="english"></a>
+## 许可证与致谢
 
-## English
-
-[↑ 回到中文](#chinese)
-
-### What this is
-
-No microphone on your PC, or a poor built-in one? PhoneMic lets your phone do the talking. Scan a QR code, use any voice input method on your phone (Doubao, iFlytek, Sogou, Gboard…), and the recognized text lands at your PC cursor in real time. No app to install — it runs in the phone's browser.
-
-**User guide:** [English](USER_GUIDE_en_US.md) ｜ [简体中文](USER_GUIDE.md) ｜ [繁體中文（香港）](USER_GUIDE_zh_HK.md) ｜ [繁體中文（台灣）](USER_GUIDE_zh_TW.md)
-
-### Features at a glance
-
-- **Scan and go** — point your phone camera at the QR code, the page opens in the browser ([connecting](USER_GUIDE_en_US.md#22-connecting-your-phone))
-- **Live preview** — a floating overlay on the PC shows what you're saying without stealing focus ([overlay](USER_GUIDE_en_US.md#23-the-floating-overlay))
-- **Auto-send** — text goes to the cursor as soon as recognition finishes; manual mode available
-- **Three input methods** — clipboard / simulated keystrokes / simulated keystrokes (live), so it also works in terminals, SSH clients and vim ([how text gets in](USER_GUIDE_en_US.md#25-how-text-gets-into-the-target-app))
-- **Voice commands** — say "comfirm" to press Enter; commands can send keys, type text or launch programs ([voice commands](USER_GUIDE_en_US.md#4-voice-commands-optional))
-- **Dictionary corrections** — keep a wrong → right replacement table applied before text lands ([dictionary](USER_GUIDE_en_US.md#5-dictionary-corrections-optional))
-- **Remote control** — touchpad, mouse joystick and one-tap shortcuts on your phone ([control panel](USER_GUIDE_en_US.md#38-control-panel-remote-control))
-- **File and image transfer** — files land in the PC Downloads folder, images go straight to the clipboard
-- **End-to-end encrypted** — keys exist only on the phone and the PC; always on since 0.6.1 ([encryption](USER_GUIDE_en_US.md#27-encryption-and-authentication))
-- **Works over the internet** — Cloudflare tunnel mode when phone and PC aren't on the same network ([tunnel mode](USER_GUIDE_en_US.md#26-internet-access-cloudflare-tunnel-mode))
-
-### Quick start
-
-1. Download and run an installer from [GitHub Releases](https://github.com/franj/PhoneMic/releases) or [Gitee Releases](https://gitee.com/franj/PhoneMic/releases). Two builds: standard (`PhoneMic_Setup_...exe`) and bundled (`PhoneMic_Setup_bundled_...exe`, ships cloudflared).
-2. Launch PhoneMic. If several IPs are detected, pick the one on your phone's network.
-3. Scan the QR code on the main window. When the phone shows "已连接" (connected), start talking.
-4. When the input box is empty, tap the **+** button at the bottom right to open the control panel; everything else is discoverable on the phone page.
-
-### Running from source
-
-Requires [uv](https://docs.astral.sh/uv/getting-started/installation/):
-
-```bash
-git clone https://github.com/franj/PhoneMic.git   # mirror: https://gitee.com/franj/PhoneMic.git
-cd PhoneMic
-uv venv --python 3.13.14
-uv sync --no-dev
-uvw run app
-```
-
-`uvw` ships with uv (next to `uv.exe`); it starts the app without opening a console window.
-
-- Optional desktop shortcut: `powershell -ExecutionPolicy Bypass -File .\make_windows_lnk.ps1`
-- Debug mode (for troubleshooting only): `uv run app --debug`, or set `PHONEMIC_DEBUG=1`
-- Tunnel mode from source needs [cloudflared](https://github.com/cloudflare/cloudflared/releases) installed separately
-
-### License
-
-Licensed under **Apache 2.0**, see [LICENSE](LICENSE). Third-party notices: [NOTICE_en.txt](NOTICE_en.txt) (Chinese: [NOTICE.txt](NOTICE.txt)). Per LGPL, you may replace the PySide6 libraries and obtain the full Qt source.
-
-### Contributing and contact
-
-Issues and pull requests are welcome. Please follow PEP8 and add tests where you can.
-
-- Project: [GitHub](https://github.com/franj/PhoneMic) ｜ [Gitee](https://gitee.com/franj/PhoneMic)
-- Issues: [GitHub Issues](https://github.com/franj/PhoneMic/issues) ｜ [Gitee Issues](https://gitee.com/franj/PhoneMic/issues)
-
-© 2026 PhoneMic developers
+本项目采用 **Apache 2.0** 许可证（见 [LICENSE](LICENSE)）。上游致谢与第三方依赖声明见 [NOTICE.txt](NOTICE.txt)。
