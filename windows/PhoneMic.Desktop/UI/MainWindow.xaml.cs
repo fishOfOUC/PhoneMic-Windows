@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -37,6 +38,15 @@ public partial class MainWindow : Window
     private bool _isQuitting;
     private string? _activeApprovalId;
     private CancellationTokenSource? _cfCts;
+
+    // 网络切换自愈：系统网络变化事件 + 周期看门狗双保险
+    private DispatcherTimer? _netWatchTimer;
+    private DispatcherTimer? _comboRefreshTimer;
+    private long _netChangeTicks;
+    private long _lastNetCheckTicks;
+    private long _lastComboRefreshTicks;
+    private bool _rebinding;
+    private bool _comboRefreshing;
 
     public MainWindow(bool startSilent)
     {
@@ -104,33 +114,9 @@ public partial class MainWindow : Window
     {
         if (_server != null) return;
 
-        // 在后台线程枚举网卡和找空闲端口，避免拖慢 UI 线程
-        var (candidates, selected, port) = await Task.Run(() =>
-        {
-            var list = NetworkUtil.GetLanCandidates();
-            // 记住的网卡可能还在（如 WLAN），但其 IP 已随换网失效；逐个候选校验可绑定性
-            NetworkCandidate? pick = null;
-            int freePort = 12000;
-            var ordered = list.ToList();
-            var remembered = ordered.FirstOrDefault(c => !string.IsNullOrEmpty(c.Mac) && c.Mac == _store.Settings.LastNetworkMac);
-            if (remembered != null)
-            {
-                ordered.Remove(remembered);
-                ordered.Insert(0, remembered);
-            }
-            foreach (var c in ordered)
-            {
-                if (!NetworkUtil.CanBind(c.Ip, 12000, out freePort)) continue;
-                pick = c;
-                break;
-            }
-            if (pick == null)
-            {
-                pick = list[0];
-                freePort = NetworkUtil.FindFreePort(pick.Ip, 12000);
-            }
-            return (list, pick, freePort);
-        });
+        // 在后台线程枚举网卡和找空闲端口，避免拖慢 UI 线程；逐个候选校验可绑定性，
+        // 记住的网卡可能还在（如 WLAN），但其 IP 已随换网失效
+        var (candidates, selected, port) = await Task.Run(SelectBindableCandidate);
 
         _candidates = candidates;
         _currentAdapter = selected;
@@ -167,9 +153,155 @@ public partial class MainWindow : Window
         _discovery.Start();
 
         RefreshQrAndAddress();
+        StartNetworkWatch();
 
         if (_store.Settings.TunnelMode == "cloudflare")
             _ = StartCloudflareTunnelAsync();
+    }
+
+    private void StartNetworkWatch()
+    {
+        if (_netWatchTimer != null) return;
+        NetworkChange.NetworkAddressChanged += OnSystemNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnSystemNetworkAvailabilityChanged;
+        _netWatchTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
+        _netWatchTimer.Tick += (_, _) => _ = CheckNetworkAsync(fromSystemEvent: false);
+        _netWatchTimer.Start();
+        // 下拉列表打开期间看门狗不刷列表（避免打断用户选择），由独立轻量刷新兜底
+        _comboRefreshTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(5) };
+        _comboRefreshTimer.Tick += (_, _) => _ = RefreshComboIfOpenAsync();
+        _comboRefreshTimer.Start();
+    }
+
+    private async Task RefreshComboIfOpenAsync()
+    {
+        if (_isQuitting || _comboRefreshing || _rebinding || _server == null || !AdapterCombo.IsDropDownOpen) return;
+        long now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref _lastComboRefreshTicks) < 4500) return;
+        Interlocked.Exchange(ref _lastComboRefreshTicks, now);
+        _comboRefreshing = true;
+        try
+        {
+            var live = await Task.Run(NetworkUtil.GetLanCandidates);
+            if (_isQuitting || !AdapterCombo.IsDropDownOpen) return;
+            var current = _currentAdapter;
+            _candidates = live;
+            _isInitializing = true;
+            AdapterCombo.ItemsSource = live;
+            AdapterCombo.SelectedItem = current != null
+                ? live.FirstOrDefault(c => c.Ip == current.Ip && c.Mac == current.Mac) ?? current
+                : null;
+            _isInitializing = false;
+        }
+        finally
+        {
+            _comboRefreshing = false;
+        }
+    }
+
+    private void OnSystemNetworkChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() => _ = CheckNetworkAsync(fromSystemEvent: true));
+
+    private void OnSystemNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e) =>
+        Dispatcher.BeginInvoke(() => _ = CheckNetworkAsync(fromSystemEvent: true));
+
+    /// <summary>
+    /// 检测当前绑定 IP 是否仍在本机且可绑定；失效则自动重新选择网卡并重绑服务。
+    /// 系统事件触发时 1 秒防抖（DHCP 更新会连发多个事件）；看门狗路径 15 秒节流。
+    /// </summary>
+    private async Task CheckNetworkAsync(bool fromSystemEvent)
+    {
+        if (_isQuitting || _rebinding || _server == null || _currentAdapter == null) return;
+        // 用户正在下拉里选网卡时不自动重绑，避免抢用户的选择（关闭下拉后下一拍再检测）
+        if (AdapterCombo.IsDropDownOpen) return;
+
+        long now = Environment.TickCount64;
+        if (fromSystemEvent)
+        {
+            Interlocked.Exchange(ref _netChangeTicks, now);
+            await Task.Delay(1000);
+            if (Environment.TickCount64 - Interlocked.Read(ref _netChangeTicks) < 950) return; // 有更新的事件，交给它
+        }
+        else
+        {
+            if (now - Interlocked.Read(ref _lastNetCheckTicks) < 15000) return;
+        }
+        Interlocked.Exchange(ref _lastNetCheckTicks, Environment.TickCount64);
+
+        var current = _currentAdapter;
+        var (stillValid, candidates) = await Task.Run(() =>
+        {
+            var live = NetworkUtil.GetLanCandidates();
+            bool valid = live.Any(c => c.Ip == current.Ip) && NetworkUtil.CanBind(current.Ip, _currentPort, out _);
+            return (valid, live);
+        });
+
+        // 网卡下拉列表始终跟随系统实时刷新（断网时 WLAN 会暂时消失，恢复后应重新出现）；
+        // 下拉展开时不替换列表，避免打断用户选择（由 RefreshComboIfOpenAsync 兜底）
+        if (!_isQuitting && !AdapterCombo.IsDropDownOpen)
+        {
+            _candidates = candidates;
+            _isInitializing = true;
+            AdapterCombo.ItemsSource = _candidates;
+            AdapterCombo.SelectedItem = _candidates.FirstOrDefault(c => c.Ip == current.Ip && c.Mac == current.Mac) ?? _currentAdapter;
+            _isInitializing = false;
+        }
+
+        if (stillValid || _isQuitting) return;
+
+        _rebinding = true;
+        try
+        {
+            var (_, selected, port) = await Task.Run(() => SelectBindableCandidate(candidates));
+            _currentAdapter = selected;
+            _currentPort = port;
+            if (!string.IsNullOrEmpty(selected.Mac))
+            {
+                _store.Settings.LastNetworkMac = selected.Mac;
+                _store.SaveSettings();
+            }
+            _isInitializing = true;
+            AdapterCombo.SelectedItem = _candidates.FirstOrDefault(c => c.Ip == selected.Ip && c.Mac == selected.Mac) ?? selected;
+            _isInitializing = false;
+
+            try
+            {
+                await _server.StartAsync(selected.Ip, port);
+                _discovery?.UpdateEndpoint(selected.Ip, port);
+                ActivityText.Text = $"[{DateTime.Now:HH:mm:ss}] 检测到网络切换，已自动重绑到 {selected.Ip}:{port}，手机端重新扫描即可。";
+            }
+            catch (Exception ex)
+            {
+                ActivityText.Text = $"[{DateTime.Now:HH:mm:ss}] 网络切换后重绑失败（{ex.Message}），稍后自动重试。";
+            }
+            RefreshQrAndAddress();
+        }
+        finally
+        {
+            _rebinding = false;
+        }
+    }
+
+    /// <summary>在后台线程枚举网卡，按“记住的网卡优先”逐个实际试绑，选出当前真正可用的候选。</summary>
+    private (List<NetworkCandidate> List, NetworkCandidate Pick, int Port) SelectBindableCandidate()
+        => SelectBindableCandidate(NetworkUtil.GetLanCandidates());
+
+    private (List<NetworkCandidate> List, NetworkCandidate Pick, int Port) SelectBindableCandidate(List<NetworkCandidate> list)
+    {
+        var ordered = list.ToList();
+        var remembered = ordered.FirstOrDefault(c => !string.IsNullOrEmpty(c.Mac) && c.Mac == _store.Settings.LastNetworkMac);
+        if (remembered != null)
+        {
+            ordered.Remove(remembered);
+            ordered.Insert(0, remembered);
+        }
+        foreach (var c in ordered)
+        {
+            if (!NetworkUtil.CanBind(c.Ip, 12000, out int p)) continue;
+            return (list, c, p);
+        }
+        var fallback = list[0];
+        return (list, fallback, NetworkUtil.FindFreePort(fallback.Ip, 12000));
     }
 
     private void WireServerEvents(PhoneMicServer srv)
@@ -858,6 +990,10 @@ public partial class MainWindow : Window
     {
         _isQuitting = true;
         base.OnClosed(e);
+        _netWatchTimer?.Stop();
+        _comboRefreshTimer?.Stop();
+        NetworkChange.NetworkAddressChanged -= OnSystemNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnSystemNetworkAvailabilityChanged;
         _cfCts?.Cancel();
         _cfTunnel.Dispose();
         _discovery?.Dispose();

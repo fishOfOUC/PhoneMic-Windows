@@ -48,6 +48,9 @@ public static class NetworkUtil
                 else if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 15;
                 if (ip.StartsWith("192.168.") || ip.StartsWith("10.") || ip.StartsWith("172.")) score += 10;
 
+                // 虚拟网卡即使带网关也不应压过物理网卡（如 VMware NAT 网关）
+                if (isVirtual) score -= 60;
+
                 list.Add(new NetworkCandidate(ni.Name, ip, mac, score));
             }
         }
