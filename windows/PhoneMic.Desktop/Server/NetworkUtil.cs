@@ -39,6 +39,7 @@ public static class NetworkUtil
                 if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                 var ip = ua.Address.ToString();
                 if (ip.StartsWith("127.") || ip.StartsWith("169.254.")) continue;
+                // 可绑定性由 CanBind 实际试绑校验（换网后旧 DHCP 租约可能残留在网卡上）
 
                 int score = 0;
                 if (hasGateway) score += 50;
@@ -55,6 +56,38 @@ public static class NetworkUtil
         if (list.Count == 0)
             list.Add(new NetworkCandidate("Localhost", "127.0.0.1", "", 0));
         return list;
+    }
+
+    /// <summary>校验地址当前确实可绑定（IP 仍在本机且端口可用），返回找到的空闲端口。</summary>
+    public static bool CanBind(string ip, int startPort, out int port)
+    {
+        if (!IPAddress.TryParse(ip, out var addr))
+        {
+            port = startPort;
+            return false;
+        }
+        for (int p = startPort; p < startPort + 50; p++)
+        {
+            try
+            {
+                using var listener = new TcpListener(addr, p);
+                listener.Start();
+                listener.Stop();
+                port = p;
+                return true;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+                // 端口被占用，试下一个
+            }
+            catch
+            {
+                // 地址不在本机或不可绑定，整个候选作废
+                break;
+            }
+        }
+        port = startPort;
+        return false;
     }
 
     public static int FindFreePort(string ip, int startPort = 12000, int maxTries = 50)

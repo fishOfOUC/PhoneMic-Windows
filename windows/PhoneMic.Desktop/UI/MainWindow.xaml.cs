@@ -108,11 +108,27 @@ public partial class MainWindow : Window
         var (candidates, selected, port) = await Task.Run(() =>
         {
             var list = NetworkUtil.GetLanCandidates();
+            // 记住的网卡可能还在（如 WLAN），但其 IP 已随换网失效；逐个候选校验可绑定性
             NetworkCandidate? pick = null;
-            if (!string.IsNullOrEmpty(_store.Settings.LastNetworkMac))
-                pick = list.FirstOrDefault(c => c.Mac == _store.Settings.LastNetworkMac);
-            pick ??= list[0];
-            int freePort = NetworkUtil.FindFreePort(pick.Ip, 12000);
+            int freePort = 12000;
+            var ordered = list.ToList();
+            var remembered = ordered.FirstOrDefault(c => !string.IsNullOrEmpty(c.Mac) && c.Mac == _store.Settings.LastNetworkMac);
+            if (remembered != null)
+            {
+                ordered.Remove(remembered);
+                ordered.Insert(0, remembered);
+            }
+            foreach (var c in ordered)
+            {
+                if (!NetworkUtil.CanBind(c.Ip, 12000, out freePort)) continue;
+                pick = c;
+                break;
+            }
+            if (pick == null)
+            {
+                pick = list[0];
+                freePort = NetworkUtil.FindFreePort(pick.Ip, 12000);
+            }
             return (list, pick, freePort);
         });
 
@@ -601,14 +617,42 @@ public partial class MainWindow : Window
         if (_isInitializing || _server == null) return;
         if (AdapterCombo.SelectedItem is not NetworkCandidate picked || picked == _currentAdapter) return;
 
+        var previous = _currentAdapter;
+        var previousPort = _currentPort;
+        if (!NetworkUtil.CanBind(picked.Ip, 12000, out var port))
+        {
+            ActivityText.Text = $"[{DateTime.Now:HH:mm:ss}] 网卡 {picked.Name}（{picked.Ip}）当前不可用，已保持原网络。";
+            _isInitializing = true;
+            AdapterCombo.SelectedItem = previous;
+            _isInitializing = false;
+            return;
+        }
+
         _currentAdapter = picked;
         if (!string.IsNullOrEmpty(picked.Mac))
         {
             _store.Settings.LastNetworkMac = picked.Mac;
             _store.SaveSettings();
         }
-        _currentPort = NetworkUtil.FindFreePort(picked.Ip, 12000);
-        await _server.StartAsync(picked.Ip, _currentPort);
+        _currentPort = port;
+        try
+        {
+            await _server.StartAsync(picked.Ip, _currentPort);
+        }
+        catch (Exception ex)
+        {
+            ActivityText.Text = $"[{DateTime.Now:HH:mm:ss}] 切换到 {picked.Ip} 失败（{ex.Message}），正在恢复原网络。";
+            _currentAdapter = previous;
+            _currentPort = previousPort;
+            _isInitializing = true;
+            AdapterCombo.SelectedItem = previous;
+            _isInitializing = false;
+            try { if (previous != null) await _server.StartAsync(previous.Ip, previousPort); }
+            catch { }
+            if (previous != null) _discovery?.UpdateEndpoint(previous.Ip, previousPort);
+            RefreshQrAndAddress();
+            return;
+        }
         _discovery?.UpdateEndpoint(picked.Ip, _currentPort);
         RefreshQrAndAddress();
     }
